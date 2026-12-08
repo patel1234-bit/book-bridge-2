@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Book Exchange Portal – BookBridgee Peer Trade</title>
+  <title>Book Exchange Portal â€“ BookBridgee Peer Trade</title>
   <link rel="icon" href="logo.png.jpeg" type="image/jpeg">
   <link rel="apple-touch-icon" href="logo.png.jpeg">
   <meta name="description" content="Exchange textbooks and lab manuals with classmates. Upload your books and find swap partners across your college campus.">
@@ -48,7 +48,7 @@
       <a href="contact.html" class="drawer-link">Contact <i class="fa-solid fa-chevron-right"></i></a>
     </div>
     <div class="drawer-actions" id="mobileDrawerActions">
-      <button onclick="document.getElementById('uploadModal').classList.add('active'); document.getElementById('mobileNavDrawer').classList.remove('active');" class="btn btn-primary btn-block"><i class="fa-solid fa-plus"></i> Upload Book</button>
+      <button onclick="openExchangeUploadModal(); document.getElementById('mobileNavDrawer').classList.remove('active');" class="btn btn-primary btn-block"><i class="fa-solid fa-plus"></i> Upload Book</button>
       <a href="login.html" class="btn btn-secondary btn-block">Login</a>
     </div>
   </div>
@@ -59,7 +59,7 @@
     <!-- HOW EXCHANGE WORKS -->
     <section class="section" style="padding-bottom: 40px;">
       <div class="section-header animate-on-scroll">
-        <span class="section-tag">🔄 Peer-to-Peer Exchange</span>
+        <span class="section-tag">ðŸ”„ Peer-to-Peer Exchange</span>
         <h1>Book Exchange Portal</h1>
         <p>Swap textbooks with fellow students. Upload your book and find the perfect trade partner.</p>
       </div>
@@ -87,7 +87,7 @@
     <section class="section" style="padding-top: 0;">
       <div class="flex-between" style="margin-bottom: 24px;">
         <h3>Active Exchange Listings</h3>
-        <button class="btn btn-primary btn-sm" onclick="document.getElementById('uploadModal').classList.add('active')"><i class="fa-solid fa-plus"></i> Upload Book</button>
+        <button class="btn btn-primary btn-sm" onclick="openExchangeUploadModal()"><i class="fa-solid fa-plus"></i> Upload Book</button>
       </div>
 
       <div class="grid-auto" id="exchangeGrid">
@@ -109,15 +109,15 @@
       <!-- Mode Selector -->
       <div class="mode-selector">
         <div class="mode-option active" data-mode="exchange">
-          <span class="mode-icon">🔄</span>
+          <span class="mode-icon">ðŸ”„</span>
           Exchange
         </div>
         <div class="mode-option" data-mode="sell">
-          <span class="mode-icon">🏷️</span>
+          <span class="mode-icon">ðŸ·ï¸</span>
           Sell
         </div>
         <div class="mode-option" data-mode="donate">
-          <span class="mode-icon">🎁</span>
+          <span class="mode-icon">ðŸŽ</span>
           Donate (Free)
         </div>
       </div>
@@ -174,7 +174,7 @@
           </div>
           <div class="form-group" id="uploadPriceGroup">
             <input type="number" id="uploadPrice" class="form-input" placeholder=" " min="0" value="0">
-            <label class="form-label">Price in ₹ (0 if Exchange/Donate)</label>
+            <label class="form-label">Price in â‚¹ (0 if Exchange/Donate)</label>
           </div>
         </div>
 
@@ -192,7 +192,7 @@
         <div class="upload-zone" id="uploadDropZone">
           <div class="upload-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
           <div class="upload-text">Drag & drop book cover image here</div>
-          <div class="upload-hint">or click to browse • JPG, PNG (Max 5MB)</div>
+          <div class="upload-hint">or click to browse â€¢ JPG, PNG (Max 5MB)</div>
           <input type="file" id="uploadFileInput" accept="image/*" hidden>
         </div>
         <div class="upload-file-list" id="uploadFileList"></div>
@@ -213,7 +213,7 @@
         <div class="footer-col"><h4>Company</h4><a href="about.html">About</a><a href="contact.html">Contact</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div>
         <div class="footer-col"><h4>Support & Contact</h4><a href="mailto:bookbridgee@gmail.com"><i class="fa-solid fa-envelope me-1"></i> bookbridgee@gmail.com</a><a href="contact.html">Help</a><a href="contact.html#faq">FAQs</a><a href="contact.html">Report</a><a href="admin.html">Admin</a></div>
       </div>
-      <div class="footer-bottom"><span>© 2026 BookBridgee — All rights reserved.</span><span>Built with ❤️ by RCTI Students</span></div>
+      <div class="footer-bottom"><span>Â© 2026 BookBridgee â€” All rights reserved.</span><span>Built with â¤ï¸ by RCTI Students</span></div>
     </div>
   </footer>
 
@@ -235,10 +235,10 @@
     </div>
   </div>
 
-  <script src="js/database.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/live-stats.js"></script>
-  <script src="js/chat.js"></script>
-  <script src="js/app.js?v=2.3"></script>
+  <script src="js/database.js?v=2.4"></script>
+  <script src="js/api.js?v=2.4"></script>
+  <script src="js/live-stats.js?v=2.4"></script>
+  <script src="js/chat.js?v=2.4"></script>
+  <script src="js/app.js?v=2.4"></script>
 </body>
 </html>

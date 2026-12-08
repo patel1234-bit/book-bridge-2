@@ -28,7 +28,9 @@ class BookSerializer(serializers.ModelSerializer):
 
     def get_seller_name(self, obj):
         if obj.seller:
-            return obj.seller.full_name or obj.seller.email
+            from django.utils.html import strip_tags
+            clean_name = strip_tags(obj.seller.full_name or '').strip()
+            return clean_name or 'Student Seller'
         return 'Anonymous Seller'
 
     def get_cover_image_url(self, obj):
@@ -58,13 +60,11 @@ class BookSerializer(serializers.ModelSerializer):
         data['isUserListed'] = True
         seller_obj = instance.seller
         if seller_obj:
-            seller_name = seller_obj.full_name or (seller_obj.email.split('@')[0] if seller_obj.email else 'Student Seller')
+            seller_name = seller_obj.full_name or 'Student Seller'
             clean_name = strip_tags(seller_name).strip() or 'Student Seller'
             data['seller'] = {
                 'id': seller_obj.id,
                 'name': clean_name,
-                'email': seller_obj.email,
-                'whatsapp': getattr(seller_obj, 'whatsapp', None) or getattr(seller_obj, 'phone_number', None) or '',
                 'branch': instance.branch or 'CE'
             }
 
@@ -82,7 +82,7 @@ class BookCreateSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'author', 'isbn', 'gtu_code', 'branch', 'semester',
             'edition', 'resource_type', 'genre', 'subject', 'condition',
-            'language', 'mode', 'price', 'original_price', 'rating',
+            'language', 'mode', 'price', 'original_price',
             'exchange_for', 'description', 'location', 'cover_url',
             'cover_image', 'pdf_url', 'pdf_file', 'status'
         ]
@@ -119,6 +119,67 @@ class BookCreateSerializer(serializers.ModelSerializer):
         if value is not None and value < 0:
             raise serializers.ValidationError("Price cannot be negative.")
         return value
+
+    def validate_original_price(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Original MRP cannot be negative.")
+        return value
+
+    def validate_semester(self, value):
+        if value is not None and (value < 1 or value > 12):
+            raise serializers.ValidationError("Semester must be between 1 and 12.")
+        return value
+
+    def validate_status(self, value):
+        allowed = {'Available', 'Reserved', 'Sold', 'Exchanged', 'Donated'}
+        if value not in allowed:
+            raise serializers.ValidationError(f"Invalid book status. Allowed: {sorted(list(allowed))}")
+        return value
+
+    def validate_mode(self, value):
+        allowed = {'sell', 'exchange', 'donate'}
+        if value not in allowed:
+            raise serializers.ValidationError("Mode must be 'sell', 'exchange', or 'donate'.")
+        return value
+
+    def validate(self, attrs):
+        mode = attrs.get('mode', self.instance.mode if self.instance else 'sell')
+        price = attrs.get('price', self.instance.price if self.instance else 0)
+        original_price = attrs.get('original_price', self.instance.original_price if self.instance else None)
+
+        if mode in ('donate', 'exchange'):
+            if price is not None and float(price) > 0:
+                raise serializers.ValidationError({'price': f"Books listed for {mode} must have price 0."})
+            attrs['price'] = 0
+        elif mode == 'sell' and self.instance is None:
+            if price is None or float(price) <= 0:
+                raise serializers.ValidationError({'price': "Books for sale must have a price greater than ₹0."})
+
+        if original_price is not None and price is not None and float(original_price) > 0 and float(price) > float(original_price):
+            raise serializers.ValidationError({'price': "Selling price cannot exceed the original MRP."})
+
+        # Protect active reservations / completed deals from manual status tampering by non-admins
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        is_admin = bool(
+            user and (
+                user.is_staff or user.is_superuser or
+                getattr(user, 'role', '').upper() in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN')
+            )
+        )
+        if self.instance is None:
+            # New listings always start Available
+            attrs['status'] = 'Available'
+        elif 'status' in attrs and attrs['status'] != self.instance.status and not is_admin:
+            if self.instance.status in ('Reserved', 'Sold', 'Exchanged', 'Donated') and attrs['status'] == 'Available':
+                from apps.payments.models import Order
+                has_active_order = Order.objects.filter(
+                    book=self.instance, payment_status__in=('PENDING', 'PAID')
+                ).exists()
+                if has_active_order:
+                    raise serializers.ValidationError({'status': 'Cannot reset status while an active order or payment exists.'})
+
+        return attrs
 
     def validate_cover_image(self, value):
         if value:
@@ -196,6 +257,15 @@ class BookCreateSerializer(serializers.ModelSerializer):
             ext = value.name.split('.')[-1].lower() if '.' in value.name else ''
             if ext not in ['pdf']:
                 raise serializers.ValidationError("Document must be a valid PDF file.")
+            try:
+                header = value.read(5)
+                value.seek(0)
+                if header != b'%PDF-':
+                    raise serializers.ValidationError("File content is not a valid PDF document.")
+            except serializers.ValidationError:
+                raise
+            except Exception:
+                raise serializers.ValidationError("Unable to read uploaded PDF file.")
         return value
 
 

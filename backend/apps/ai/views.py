@@ -16,7 +16,7 @@ class AIRecommendationView(APIView):
         branch = request.query_params.get('branch')
         semester = request.query_params.get('semester')
 
-        qs = Book.objects.filter(status='Available')
+        qs = Book.objects.select_related('seller', 'seller__college', 'seller__department').filter(status='Available')
         if branch:
             qs = qs.filter(branch__iexact=branch)
         if semester:
@@ -34,7 +34,8 @@ class AIQueryParserView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        query = request.data.get('query', '').strip()
+        raw_query = request.data.get('query', '')
+        query = raw_query.strip() if isinstance(raw_query, str) else ''
         if not query:
             return Response({'error': 'Query parameter is required'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -80,10 +81,11 @@ class AIAssistantView(APIView):
 
     def post(self, request):
         user = request.user
-        prompt = request.data.get('prompt', '').strip()
+        raw_prompt = request.data.get('prompt', '')
+        prompt = raw_prompt.strip()[:2000] if isinstance(raw_prompt, str) else ''
         # Ensure session_id is always strictly scoped to the authenticated user ID
         user_scope = str(user.id)
-        raw_session_id = request.data.get('session_id', 'default')
+        raw_session_id = str(request.data.get('session_id', 'default'))[:64]
         session_id = f"{user_scope}_{raw_session_id}"
 
         if not prompt:

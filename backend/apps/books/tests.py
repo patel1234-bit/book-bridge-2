@@ -213,3 +213,51 @@ class BookAPITests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('cover_image', res.json())
 
+    def test_public_book_response_redacts_seller_contact_pii(self):
+        res = self.client.get(f"{self.books_url}{self.book.id}/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        seller_data = res.json().get('seller', {})
+        self.assertNotIn('email', seller_data)
+        self.assertNotIn('whatsapp', seller_data)
+        self.assertNotIn('phone_number', seller_data)
+
+    def test_invalid_pdf_magic_bytes_rejected(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        fake_pdf = SimpleUploadedFile("notes.pdf", b"<html>not-a-pdf</html>", content_type="application/pdf")
+        self.client.force_authenticate(user=self.seller)
+        payload = {
+            'title': 'Fake PDF Book',
+            'author': 'Test Author',
+            'branch': 'CE',
+            'semester': 3,
+            'price': 100,
+            'mode': 'sell',
+            'pdf_file': fake_pdf,
+        }
+        res = self.client.post(self.books_url, payload, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('pdf_file', res.json())
+
+    def test_zero_price_sell_book_rejected(self):
+        self.client.force_authenticate(user=self.seller)
+        payload = {
+            'title': 'Zero Price Sell Book',
+            'author': 'Test Author',
+            'branch': 'CE',
+            'semester': 3,
+            'price': 0,
+            'mode': 'sell',
+        }
+        res = self.client.post(self.books_url, payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_public_stats_alias_and_non_negative(self):
+        res = self.client.get('/api/public/stats/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.json()
+        for key in ('books', 'students', 'exchanges', 'donations', 'saved'):
+            self.assertIn(key, data)
+            self.assertGreaterEqual(data[key], 0)
+
+

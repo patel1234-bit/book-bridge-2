@@ -344,3 +344,123 @@ class PaymentAPIFlowTests(TestCase):
         res_admin = self.client.get(reverse('v1-payments:admin-orders-list'))
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
         self.assertIn('orders', res_admin.data)
+
+    def test_non_sell_book_rejected_for_payment_intent(self):
+        donate_book = Book.objects.create(
+            seller=self.seller,
+            title="Free Manual",
+            branch="CE",
+            semester=1,
+            price=Decimal('0.00'),
+            mode="donate",
+            status="Available",
+        )
+        self.client.force_authenticate(user=self.buyer)
+        res = self.client.post(
+            reverse('v1-payments:create-payment-intent'),
+            {'book_id': donate_book.id, 'gateway': 'ONLINE_RAZORPAY'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_verify_payment_rejects_order_id_substitution_idor(self):
+        order_a = Order.objects.create(
+            order_number='BBO-2026-IDORA',
+            book=self.book,
+            book_title=self.book.title,
+            buyer=self.buyer,
+            seller=self.seller,
+            amount=Decimal('450.00'),
+            platform_fee=Decimal('0.00'),
+            seller_amount=Decimal('450.00'),
+            payment_method='ONLINE_RAZORPAY',
+            razorpay_order_id='order_legit_A',
+            payment_status='PENDING',
+            order_status='PENDING',
+        )
+        self.client.force_authenticate(user=self.buyer)
+        with patch('apps.payments.views.verify_razorpay_payment_signature', return_value=(True, None)):
+            res = self.client.post(
+                reverse('v1-payments:verify-payment'),
+                {
+                    'bookbridge_order_id': order_a.id,
+                    'razorpay_order_id': 'order_other_victim',
+                    'razorpay_payment_id': 'pay_attacker_1',
+                    'razorpay_signature': 'valid_mock_sig',
+                },
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_release_book_idor_blocked_for_non_seller(self):
+        self.book.status = 'Reserved'
+        self.book.save(update_fields=['status'])
+
+        attacker = User.objects.create_user(
+            email="attacker@student.gtu.ac.in",
+            password="StrongPassword123!",
+            full_name="Attacker",
+            college=self.college,
+        )
+        self.client.force_authenticate(user=attacker)
+        res = self.client.post(
+            reverse('v1-payments:cancel-payment'),
+            {'book_id': self.book.id},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.book.refresh_from_db()
+        self.assertEqual(self.book.status, 'Reserved')
+
+        # Seller can release reserved book when no active orders exist
+        self.client.force_authenticate(user=self.seller)
+        res_ok = self.client.post(
+            reverse('v1-payments:cancel-payment'),
+            {'book_id': self.book.id},
+            format='json',
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+        self.book.refresh_from_db()
+        self.assertEqual(self.book.status, 'Available')
+
+    @override_settings(RAZORPAY_WEBHOOK_SECRET='webhook_secret_test')
+    def test_webhook_rejects_amount_mismatch(self):
+        Order.objects.create(
+            order_number='BBO-2026-WBMIS',
+            book=self.book,
+            book_title=self.book.title,
+            buyer=self.buyer,
+            seller=self.seller,
+            amount=Decimal('450.00'),
+            platform_fee=Decimal('0.00'),
+            seller_amount=Decimal('450.00'),
+            payment_method='ONLINE_RAZORPAY',
+            razorpay_order_id='order_wb_mismatch',
+            payment_status='PENDING',
+            order_status='PENDING',
+        )
+        payload = {
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_short_100",
+                        "order_id": "order_wb_mismatch",
+                        "amount": 100,  # 1 INR instead of 450 INR
+                        "currency": "INR",
+                        "status": "captured",
+                    }
+                }
+            },
+        }
+        raw_body = json.dumps(payload).encode('utf-8')
+        sig = hmac.new(b'webhook_secret_test', raw_body, hashlib.sha256).hexdigest()
+        res = self.client.post(
+            reverse('v1-payments:razorpay-webhook'),
+            data=raw_body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+            HTTP_X_RAZORPAY_EVENT_ID='evt_mismatch_001',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+

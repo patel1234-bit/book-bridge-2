@@ -61,9 +61,22 @@ function applyFilters() {
     ========================================== */
 
     if (department) {
-        filteredBooks = filteredBooks.filter(book =>
-            (book.department || book.branch || "").toLowerCase() === department.toLowerCase()
-        );
+        const targetDept = department.toLowerCase();
+        const deptAliasMap = {
+            'computer engineering': ['ce', 'computer engineering', 'computer science'],
+            'information technology': ['it', 'information technology'],
+            'electrical engineering': ['ee', 'electrical engineering'],
+            'mechanical engineering': ['me', 'mechanical engineering'],
+            'civil engineering': ['civil', 'civil engineering'],
+            'ic': ['ic', 'instrumentation & control'],
+            'ict': ['ict'],
+        };
+        const matchesSet = deptAliasMap[targetDept] || [targetDept];
+        filteredBooks = filteredBooks.filter(book => {
+            const bDept = (book.department || "").toLowerCase();
+            const bBranch = (book.branch || "").toLowerCase();
+            return matchesSet.includes(bDept) || matchesSet.includes(bBranch);
+        });
     }
 
     /* ==========================================

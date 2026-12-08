@@ -99,8 +99,11 @@ class UserRegisterSerializer(serializers.ModelSerializer):
         attrs.pop('name', None)
 
         password = attrs.get('password')
-        if password and len(password) < 6:
-            raise serializers.ValidationError({'password': 'Password must be at least 6 characters.'})
+        if password:
+            try:
+                validate_password(password)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({'password': list(exc.messages)})
 
         return attrs
 
@@ -115,10 +118,18 @@ class UserRegisterSerializer(serializers.ModelSerializer):
 
         from apps.colleges.models import College, Department
         if not college and college_name:
-            college, _ = College.objects.get_or_create(
-                name=college_name,
-                defaults={'code': college_name[:10].upper().replace(' ', ''), 'city': 'Gujarat', 'state': 'Gujarat'}
-            )
+            college = College.objects.filter(name__iexact=college_name).first()
+            if not college:
+                base_code = ''.join(ch for ch in college_name.upper() if ch.isalnum())[:8] or 'CLG'
+                candidate_code = base_code
+                suffix = 1
+                while College.objects.filter(code=candidate_code).exists():
+                    candidate_code = f"{base_code[:6]}{suffix}"
+                    suffix += 1
+                college, _ = College.objects.get_or_create(
+                    name=college_name,
+                    defaults={'code': candidate_code, 'city': 'Gujarat', 'state': 'Gujarat'}
+                )
 
         if not department and branch and college:
             department, _ = Department.objects.get_or_create(
@@ -127,10 +138,10 @@ class UserRegisterSerializer(serializers.ModelSerializer):
                 defaults={'name': f'{branch.upper()} Department'}
             )
 
-        # Verified college student if enrollment or college is provided
-        is_verified = bool(enrollment or college)
-
         clean_email = validated_data['email'].strip().lower()
+        # Only mark college verified if user explicitly registered with verified academic email domain or enrollment
+        is_verified = False
+
         user = User.objects.create_user(
             email=clean_email,
             password=validated_data['password'],
@@ -172,14 +183,21 @@ class UserAdminSerializer(serializers.ModelSerializer):
         if not actor or not (actor.is_staff or actor.is_superuser or getattr(actor, 'role', '').upper() in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN')):
             raise serializers.ValidationError('You do not have administrative permissions to perform this action.')
 
-        # Role change validation
+        # Role change / creation validation
         new_role = attrs.get('role')
-        if new_role and self.instance and self.instance.role != new_role:
+        if new_role and (not self.instance or self.instance.role != new_role):
             is_super = actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'
-            if not is_super:
+            if not is_super and str(new_role).upper() in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN'):
                 raise serializers.ValidationError({'role': 'Only Super Administrators can assign or modify administrative roles.'})
-            if new_role == 'SUPER_ADMIN' and not (actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'):
-                raise serializers.ValidationError({'role': 'Only a Super Administrator can assign the Super Admin role.'})
+            if not is_super:
+                raise serializers.ValidationError({'role': 'Only Super Administrators can assign or modify account roles.'})
+
+        # Prevent non-superadmin from modifying a SUPER_ADMIN or is_superuser target
+        if self.instance:
+            actor_is_super = actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'
+            target_is_super = self.instance.is_superuser or getattr(self.instance, 'role', '').upper() == 'SUPER_ADMIN'
+            if target_is_super and not actor_is_super:
+                raise serializers.ValidationError('Only Super Administrators can modify Super Administrator accounts.')
 
         # is_staff / is_superuser changes
         if ('is_staff' in attrs or 'is_superuser' in attrs) and not actor.is_superuser:

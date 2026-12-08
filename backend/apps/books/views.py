@@ -3,6 +3,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.db import models
+from django.db.models import Count, Sum, F, Q, Case, When, Value, DecimalField
+from django_filters import rest_framework as df_filters
 from django_filters.rest_framework import DjangoFilterBackend
 from .models import Book, Wishlist
 from .serializers import BookSerializer, BookCreateSerializer, WishlistSerializer
@@ -10,10 +12,62 @@ from .permissions import IsOwnerOrAdmin
 from apps.users.models import User
 from apps.exchange.models import ExchangeProposal
 from apps.donations.models import DonationClaim
-
-
 from django.core.cache import cache
-from django.db.models import Count, Q
+
+
+def compute_platform_statistics():
+    active_students = User.objects.filter(is_active=True, role__iexact='STUDENT').count()
+    book_stats = Book.objects.aggregate(
+        books_listed=Count('id', filter=Q(status='Available')),
+        books_donated=Count('id', filter=Q(mode='donate')),
+        total_books=Count('id'),
+        sold_savings=Sum(
+            Case(
+                When(
+                    original_price__isnull=False,
+                    original_price__gt=F('price'),
+                    status__in=['Sold', 'Exchanged', 'Donated'],
+                    then=F('original_price') - F('price')
+                ),
+                default=Value(0),
+                output_field=DecimalField(max_digits=12, decimal_places=2)
+            )
+        ),
+    )
+    books_listed = max(0, book_stats['books_listed'] or 0)
+    books_donated = max(0, book_stats['books_donated'] or 0)
+    successful_exchanges = max(0, ExchangeProposal.objects.filter(status='completed').count())
+    completed_donations = max(0, DonationClaim.objects.filter(status__in=['approved', 'completed']).count())
+    total_saved = int(book_stats['sold_savings'] or 0)
+
+    return {
+        "active_students": active_students,
+        "books_listed": books_listed,
+        "successful_exchanges": successful_exchanges,
+        "books_donated": books_donated,
+        "completed_donations": completed_donations,
+        "saved": max(0, total_saved),
+        "students": active_students,
+        "books": books_listed,
+        "exchanges": successful_exchanges,
+        "donated": books_donated,
+        "donations": books_donated,
+    }
+
+
+class BookFilterSet(df_filters.FilterSet):
+    branch = df_filters.CharFilter(field_name='branch', lookup_expr='iexact')
+    mode = df_filters.CharFilter(field_name='mode', lookup_expr='iexact')
+    condition = df_filters.CharFilter(field_name='condition', lookup_expr='iexact')
+    resource_type = df_filters.CharFilter(field_name='resource_type', lookup_expr='iexact')
+    status = df_filters.CharFilter(field_name='status', lookup_expr='iexact')
+    semester = df_filters.NumberFilter(field_name='semester')
+    min_price = df_filters.NumberFilter(field_name='price', lookup_expr='gte')
+    max_price = df_filters.NumberFilter(field_name='price', lookup_expr='lte')
+
+    class Meta:
+        model = Book
+        fields = ['branch', 'semester', 'mode', 'condition', 'resource_type', 'status', 'min_price', 'max_price']
 
 
 class StatisticsAPIView(APIView):
@@ -30,28 +84,7 @@ class StatisticsAPIView(APIView):
         if cached_data:
             return Response(cached_data, status=status.HTTP_200_OK)
 
-        active_students = User.objects.filter(is_active=True, role__iexact='STUDENT').count()
-        book_stats = Book.objects.aggregate(
-            books_listed=Count('id', filter=Q(status='Available')),
-            books_donated=Count('id', filter=Q(mode='donate'))
-        )
-        books_listed = book_stats['books_listed'] or 0
-        books_donated = book_stats['books_donated'] or 0
-
-        successful_exchanges = ExchangeProposal.objects.filter(status='completed').count()
-        completed_donations = DonationClaim.objects.filter(status__in=['approved', 'completed']).count()
-
-        payload = {
-            "active_students": active_students,
-            "books_listed": books_listed,
-            "successful_exchanges": successful_exchanges,
-            "books_donated": books_donated,
-            "completed_donations": completed_donations,
-            "students": active_students,
-            "books": books_listed,
-            "exchanges": successful_exchanges,
-            "donated": books_donated,
-        }
+        payload = compute_platform_statistics()
         cache.set(cache_key, payload, timeout=30)
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -102,7 +135,7 @@ class BookStatsView(APIView):
 class BookListCreateView(generics.ListCreateAPIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ['branch', 'semester', 'mode', 'condition', 'resource_type', 'status']
+    filterset_class = BookFilterSet
     search_fields = ['title', 'author', 'gtu_code', 'isbn', 'subject', 'genre', 'description']
     ordering_fields = ['price', 'rating', 'created_at', 'semester', 'views_count']
     ordering = ['-created_at']
@@ -182,9 +215,11 @@ class BookDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
-        # Use F() for atomic increment to avoid race conditions in concurrent requests
+        # Use F() for atomic increment without double-querying get_object()
         Book.objects.filter(pk=instance.pk).update(views_count=models.F('views_count') + 1)
-        return super().retrieve(request, *args, **kwargs)
+        instance.views_count = (instance.views_count or 0) + 1
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
 
 
 class WishlistToggleView(APIView):

@@ -95,79 +95,71 @@ function animateValue(element, start, end, duration = 1200) {
 async function updateLiveStatsUI() {
     const stats = await getLiveStats();
 
+    function _smoothUpdate(el, targetVal) {
+        if (!el) return;
+        const nextVal = Math.max(0, Number(targetVal) || 0);
+        const prevAttr = el.getAttribute('data-count');
+        const currentVal = prevAttr !== null ? (parseInt(prevAttr, 10) || 0) : 0;
+        el.setAttribute('data-count', nextVal);
+        if (currentVal !== nextVal || el.textContent.trim() === '0' || el.textContent.trim() === '') {
+            animateValue(el, currentVal, nextVal);
+        }
+    }
+
     // ── INDEX.HTML: Hero stats (top of page) ──
-    const heroStudentsEl = document.getElementById('heroActiveStudents');
-    const heroBooksEl = document.getElementById('heroBooksListed');
-    const heroExchangesEl = document.getElementById('heroSuccessfulExchanges');
-
-    if (heroStudentsEl) animateValue(heroStudentsEl, 0, stats.students);
-    if (heroBooksEl) animateValue(heroBooksEl, 0, stats.books);
-    if (heroExchangesEl) animateValue(heroExchangesEl, 0, stats.exchanges);
-
-    // Also update data-count attribute for counter animation system
-    if (heroStudentsEl) heroStudentsEl.setAttribute('data-count', stats.students);
-    if (heroBooksEl) heroBooksEl.setAttribute('data-count', stats.books);
-    if (heroExchangesEl) heroExchangesEl.setAttribute('data-count', stats.exchanges);
+    _smoothUpdate(document.getElementById('heroActiveStudents'), stats.students);
+    _smoothUpdate(document.getElementById('heroBooksListed'), stats.books);
+    _smoothUpdate(document.getElementById('heroSuccessfulExchanges'), stats.exchanges);
 
     // ── INDEX.HTML: Main stats section ──
-    const activeStudentsEl = document.getElementById('activeStudents');
-    const booksListedEl = document.getElementById('booksListed');
-    const successfulExchangesEl = document.getElementById('successfulExchanges');
-    const booksDonatedEl = document.getElementById('booksDonated');
-
-    if (activeStudentsEl) animateValue(activeStudentsEl, 0, stats.students);
-    if (booksListedEl) animateValue(booksListedEl, 0, stats.books);
-    if (successfulExchangesEl) animateValue(successfulExchangesEl, 0, stats.exchanges);
-    if (booksDonatedEl) animateValue(booksDonatedEl, 0, stats.donated);
+    _smoothUpdate(document.getElementById('activeStudents'), stats.students);
+    _smoothUpdate(document.getElementById('booksListed'), stats.books);
+    _smoothUpdate(document.getElementById('successfulExchanges'), stats.exchanges);
+    _smoothUpdate(document.getElementById('booksDonated'), stats.donated);
 
     // ── ABOUT.HTML / ANY PAGE: Elements with data-stat-type attribute ──
     document.querySelectorAll("[data-stat-type]").forEach(el => {
         const type = el.getAttribute("data-stat-type");
         if (type && stats[type] !== undefined) {
-            const targetVal = stats[type];
-            const currentVal = parseInt(el.getAttribute("data-count")) || 0;
-            el.setAttribute("data-count", targetVal);
-            animateValue(el, currentVal, targetVal);
+            _smoothUpdate(el, stats[type]);
         }
     });
 
     // ── ADMIN.HTML: Admin dashboard stats (live from DB) ──
-    const adminUsers = document.getElementById('adminStatUsers');
-    const adminBooks = document.getElementById('adminStatBooks');
-    const adminSwaps = document.getElementById('adminStatSwaps');
-    const adminDonations = document.getElementById('adminStatDonations');
-
-    if (adminUsers) { adminUsers.setAttribute('data-count', stats.students); animateValue(adminUsers, 0, stats.students); }
-    if (adminBooks) { adminBooks.setAttribute('data-count', stats.books); animateValue(adminBooks, 0, stats.books); }
-    if (adminSwaps) { adminSwaps.setAttribute('data-count', stats.exchanges); animateValue(adminSwaps, 0, stats.exchanges); }
-    if (adminDonations) { adminDonations.setAttribute('data-count', stats.donated); animateValue(adminDonations, 0, stats.donated); }
+    _smoothUpdate(document.getElementById('adminStatUsers'), stats.students);
+    _smoothUpdate(document.getElementById('adminStatBooks'), stats.books);
+    _smoothUpdate(document.getElementById('adminStatSwaps'), stats.exchanges);
+    _smoothUpdate(document.getElementById('adminStatDonations'), stats.donated);
 
     // ── DONATE.HTML: Donation stats (live from DB) ──
-    const donateStatEls = document.querySelectorAll('.donate-live-stat');
-    donateStatEls.forEach(el => {
+    document.querySelectorAll('.donate-live-stat').forEach(el => {
         const statType = el.getAttribute('data-donate-stat');
-        if (statType === 'donated') { el.setAttribute('data-count', stats.donated); animateValue(el, 0, stats.donated); }
-        if (statType === 'students') { el.setAttribute('data-count', stats.students); animateValue(el, 0, stats.students); }
-        if (statType === 'saved') { el.setAttribute('data-count', stats.saved); animateValue(el, 0, stats.saved); }
+        if (statType === 'donated') _smoothUpdate(el, stats.donated);
+        if (statType === 'students') _smoothUpdate(el, stats.students);
+        if (statType === 'saved') _smoothUpdate(el, stats.saved);
     });
 
     // ── DASHBOARD.HTML: Personal user stats ──
-    updateDashboardStats(stats);
+    if (document.getElementById('dashMyBooks')) {
+        updateDashboardStats(stats);
+    }
 
-    // ── Update category counts on browse-like pages ──
-    updateCategoryCountsOnly();
+    // ── Update category counts only when department counters exist on page ──
+    if (document.querySelectorAll('[data-dept-count]').length > 0) {
+        updateCategoryCountsOnly();
+    }
 }
 
 /**
- * Dashboard personal stats (based on current logged-in user's books)
+ * Dashboard personal stats (based on current logged-in user's backend records)
  */
-async function updateDashboardStats(globalStats) {
+async function updateDashboardStats() {
     const dashMyBooks = document.getElementById('dashMyBooks');
     const dashWishlist = document.getElementById('dashWishlist');
     const dashExchanges = document.getElementById('dashExchanges');
     const dashDonations = document.getElementById('dashDonations');
 
-    if (!dashMyBooks) return; // Not on dashboard page
+    if (!dashMyBooks) return;
 
     try {
         let myBooks = 0, myWishlist = 0, myExchanges = 0, myDonations = 0;
@@ -175,27 +167,35 @@ async function updateDashboardStats(globalStats) {
         const currentUser = JSON.parse(localStorage.getItem('rcti_gtu_current_user') || 'null');
         if (currentUser) {
             let books = [];
-            if (window.BookDB && typeof window.BookDB.getBooks === 'function') {
+            if (window.BookAPI && typeof window.BookAPI.getBooks === 'function') {
+                books = await window.BookAPI.getBooks({ all: 'true' });
+            } else if (window.BookDB && typeof window.BookDB.getBooks === 'function') {
                 books = await window.BookDB.getBooks();
-            } else {
-                books = JSON.parse(localStorage.getItem('rcti_gtu_lab_manual_books') || '[]');
             }
 
             if (Array.isArray(books)) {
-                const userBooks = books.filter(b => b.seller && (b.seller.email === currentUser.email || b.seller.id === currentUser.id));
+                const userBooks = books.filter(b => b.seller && (String(b.seller.id) === String(currentUser.id) || (currentUser.email && b.seller.email === currentUser.email)));
                 myBooks = userBooks.length;
                 myExchanges = userBooks.filter(b => b.mode === 'exchange').length;
                 myDonations = userBooks.filter(b => b.mode === 'donate').length;
             }
 
-            const wishlist = JSON.parse(localStorage.getItem('rcti_gtu_wishlist') || '[]');
-            myWishlist = Array.isArray(wishlist) ? wishlist.length : 0;
+            if (window.BookAPI && typeof window.BookAPI.getWishlistIds === 'function') {
+                const wIds = await window.BookAPI.getWishlistIds();
+                myWishlist = Array.isArray(wIds) ? wIds.length : 0;
+            }
         }
 
-        animateValue(dashMyBooks, 0, myBooks);
-        animateValue(dashWishlist, 0, myWishlist);
-        animateValue(dashExchanges, 0, myExchanges);
-        animateValue(dashDonations, 0, myDonations);
+        const setDash = (el, val) => {
+            if (!el) return;
+            const prev = parseInt(el.getAttribute('data-count') || el.textContent || '0', 10) || 0;
+            el.setAttribute('data-count', val);
+            if (prev !== val) animateValue(el, prev, val);
+        };
+        setDash(dashMyBooks, myBooks);
+        setDash(dashWishlist, myWishlist);
+        setDash(dashExchanges, myExchanges);
+        setDash(dashDonations, myDonations);
     } catch (e) {
         console.error("Error updating dashboard stats:", e);
     }

@@ -1,13 +1,22 @@
 import logging
 from django.conf import settings
 from django.core.mail import send_mail
+from django.db import IntegrityError
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 logger = logging.getLogger(__name__)
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
 from django.contrib.auth import authenticate
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
 
 from .models import User
 from .serializers import UserSerializer, RegisterSerializer, PublicUserSerializer
@@ -27,8 +36,14 @@ class RegisterView(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        
+        try:
+            user = serializer.save()
+        except IntegrityError:
+            return Response(
+                {'email': ['A user with this email or enrollment number already exists.']},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         from apps.analytics.models import log_activity
         log_activity(
             request=request,
@@ -39,7 +54,7 @@ class RegisterView(generics.CreateAPIView):
         )
 
         refresh = RefreshToken.for_user(user)
-        user_data = UserSerializer(user).data
+        user_data = UserSerializer(user, context={'request': request}).data
         return Response({
             'token': str(refresh.access_token),
             'access': str(refresh.access_token),
@@ -94,7 +109,7 @@ class CustomLoginView(APIView):
             'token': str(refresh.access_token),
             'access': str(refresh.access_token),
             'refresh': str(refresh),
-            'user': UserSerializer(user).data
+            'user': UserSerializer(user, context={'request': request}).data
         }, status=status.HTTP_200_OK)
 
 
@@ -114,14 +129,24 @@ from apps.analytics.models import ActivityLog
 
 
 class UserListView(generics.ListCreateAPIView):
-    """Admin-only endpoint to list and search all registered users."""
-    queryset = User.objects.all().select_related('college', 'department').order_by('-date_joined')
+    """Admin-only endpoint to list and search registered users (scoped for tenant admins)."""
     serializer_class = UserAdminSerializer
     permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['role', 'is_active', 'is_college_verified', 'college', 'department']
     search_fields = ['full_name', 'email', 'enrollment_number', 'phone_number']
     ordering_fields = ['date_joined', 'full_name', 'email', 'role', 'last_login']
+
+    def get_queryset(self):
+        actor = self.request.user
+        qs = User.objects.all().select_related('college', 'department').order_by('-date_joined')
+        is_super = actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'
+        if not is_super:
+            if actor.college_id:
+                qs = qs.filter(college_id=actor.college_id)
+            if getattr(actor, 'role', '').upper() == 'DEPT_ADMIN' and actor.department_id:
+                qs = qs.filter(department_id=actor.department_id)
+        return qs
 
     def perform_create(self, serializer):
         user = serializer.save()
@@ -137,8 +162,19 @@ class UserListView(generics.ListCreateAPIView):
 
 class UserAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Admin-only endpoint to retrieve details, update, or deactivate a specific user."""
-    queryset = User.objects.all().select_related('college', 'department')
     permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
+
+    def get_queryset(self):
+        actor = self.request.user
+        qs = User.objects.all().select_related('college', 'department')
+        is_super = actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'
+        if not is_super:
+            qs = qs.exclude(is_superuser=True).exclude(role='SUPER_ADMIN')
+            if actor.college_id:
+                qs = qs.filter(college_id=actor.college_id)
+            if getattr(actor, 'role', '').upper() == 'DEPT_ADMIN' and actor.department_id:
+                qs = qs.filter(department_id=actor.department_id)
+        return qs
 
     def get_serializer_class(self):
         if self.request.method in ('GET',):
@@ -368,6 +404,8 @@ class ForgotPasswordRequestView(APIView):
     to prevent user account enumeration.
     """
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
 
     def post(self, request):
         email = request.data.get('email', '').strip().lower()
@@ -391,7 +429,13 @@ class ForgotPasswordRequestView(APIView):
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(str(user.pk)))
 
-            host = request.build_absolute_uri('/')[:-1] if hasattr(request, 'build_absolute_uri') else ''
+            # Prefer explicit canonical frontend origin to prevent Host Header injection
+            configured_url = getattr(settings, 'FRONTEND_URL', '') or (
+                f"https://{getattr(settings, '_render_host', '')}" if getattr(settings, '_render_host', '') else ''
+            )
+            host = configured_url.rstrip('/') if configured_url else (
+                request.build_absolute_uri('/')[:-1] if hasattr(request, 'build_absolute_uri') else ''
+            )
             reset_url = f"{host}/forgot-password.html?token={token}&uid={uid}&email={email}"
 
             # Dispatch reset email via configured email backend
@@ -399,7 +443,7 @@ class ForgotPasswordRequestView(APIView):
                 msg_body = (
                     f"Hello {user.full_name or 'Student'},\n\n"
                     f"A password reset request was received for your BookBridge account.\n"
-                    f"Click the link below to reset your password (valid for 1 hour):\n\n"
+                    f"Click the link below to reset your password:\n\n"
                     f"{reset_url}\n\n"
                     f"If you did not request this, please ignore this email."
                 )
@@ -414,12 +458,6 @@ class ForgotPasswordRequestView(APIView):
             except Exception as mail_err:
                 logger.error("Failed to dispatch password reset email to %s: %s", user.email, str(mail_err))
 
-            # In development/demo/test mode, include reset details in JSON for convenience
-            if getattr(settings, 'DEBUG', False) or getattr(settings, 'DEMO_MODE', False) or getattr(settings, '_is_testing', False):
-                response_data['reset_uid'] = uid
-                response_data['reset_token'] = token
-                response_data['reset_url'] = reset_url
-
         return Response(response_data, status=status.HTTP_200_OK)
 
 
@@ -428,6 +466,8 @@ class ResetPasswordConfirmView(APIView):
     Confirms password reset using cryptographic uid and token.
     """
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
 
     def post(self, request):
         uidb64 = request.data.get('uid') or request.data.get('reset_uid')
@@ -437,9 +477,6 @@ class ResetPasswordConfirmView(APIView):
 
         if not new_password:
             return Response({'error': 'New password is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if len(new_password) < 6:
-            return Response({'error': 'Password must be at least 6 characters long.'}, status=status.HTTP_400_BAD_REQUEST)
 
         user = None
         if uidb64:
@@ -455,6 +492,9 @@ class ResetPasswordConfirmView(APIView):
         if not user:
             return Response({'error': 'User account not found.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not user.is_active:
+            return Response({'error': 'This account is inactive. Please contact an administrator.'}, status=status.HTTP_403_FORBIDDEN)
+
         if not token:
             return Response({'error': 'Cryptographic password reset token is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -464,9 +504,13 @@ class ResetPasswordConfirmView(APIView):
         except Exception:
             return Response({'error': 'Invalid reset token format.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as exc:
+            return Response({'error': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
         user.set_password(new_password)
-        user.is_active = True
-        user.save()
+        user.save(update_fields=['password'])
         return Response({
             'status': 'SUCCESS',
             'message': 'Password has been reset successfully. You can now log in with your new password.'
@@ -516,24 +560,56 @@ class UserStatusUpdateView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
 
     def put(self, request, pk):
+        actor = request.user
         try:
             target = User.objects.get(pk=pk)
         except (User.DoesNotExist, ValueError):
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        is_super = actor.is_superuser or getattr(actor, 'role', '').upper() == 'SUPER_ADMIN'
+        target_is_super = target.is_superuser or getattr(target, 'role', '').upper() == 'SUPER_ADMIN'
+        if target_is_super and not is_super:
+            return Response({'error': 'Only Super Administrators can modify Super Administrator accounts.'}, status=status.HTTP_403_FORBIDDEN)
+        if not is_super and actor.college_id and target.college_id != actor.college_id:
+            return Response({'error': 'You can only manage users within your assigned college.'}, status=status.HTTP_403_FORBIDDEN)
+        if target.id == actor.id:
+            return Response({'error': 'You cannot deactivate your own active administrator account.'}, status=status.HTTP_400_BAD_REQUEST)
+
         is_active = request.data.get('isActive')
         if is_active is None:
             is_active = request.data.get('is_active')
         if is_active is None:
             return Response({'error': 'isActive flag is required'}, status=status.HTTP_400_BAD_REQUEST)
+
         target.is_active = bool(is_active)
         target.save(update_fields=['is_active'])
         return Response({'success': True, 'user': UserSerializer(target).data}, status=status.HTTP_200_OK)
 
 
 class VerifyResetTokenView(APIView):
-    """GET /api/auth/verify-reset-token/<token>"""
+    """GET /api/auth/verify-reset-token/<token>?uid=<uid>"""
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
 
     def get(self, request, token):
-        return Response({'valid': True, 'token': token}, status=status.HTTP_200_OK)
+        uidb64 = request.query_params.get('uid') or request.query_params.get('reset_uid')
+        email = (request.query_params.get('email') or '').strip().lower()
+        user = None
+        if uidb64:
+            try:
+                raw_uid = force_str(urlsafe_base64_decode(uidb64))
+                user = User.objects.filter(pk=raw_uid, is_active=True).first()
+            except Exception:
+                user = None
+        elif email:
+            user = User.objects.filter(email__iexact=email, is_active=True).first()
+
+        if not user or not token:
+            return Response({'valid': False, 'error': 'Invalid or missing reset credentials.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not default_token_generator.check_token(user, token):
+            return Response({'valid': False, 'error': 'Reset token is invalid or has expired.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({'valid': True}, status=status.HTTP_200_OK)
 

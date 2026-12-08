@@ -1,22 +1,26 @@
-from django.core.management.base import BaseCommand
+import os
+from getpass import getpass
+from django.core.management.base import BaseCommand, CommandError
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from apps.users.models import User
 
 
 class Command(BaseCommand):
-    help = 'Resets or creates the superadmin user with known working credentials.'
+    help = 'Resets or creates a superadmin user using an explicitly provided password or SUPERADMIN_PASSWORD env var.'
 
     def add_arguments(self, parser):
         parser.add_argument(
             '--email',
             type=str,
-            default='admin@bookbridge.com',
-            help='Superadmin email address (default: admin@bookbridge.com)'
+            required=True,
+            help='Superadmin email address'
         )
         parser.add_argument(
             '--password',
             type=str,
-            default='Admin@123',
-            help='Superadmin password (default: Admin@123)'
+            default=None,
+            help='Superadmin password (falls back to SUPERADMIN_PASSWORD env var or interactive prompt)'
         )
         parser.add_argument(
             '--name',
@@ -26,11 +30,14 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        email = options['email'].strip()
-        password = options['password']
+        email = options['email'].strip().lower()
         name = options['name'].strip()
+        password = options['password'] or os.environ.get('SUPERADMIN_PASSWORD')
+        if not password:
+            password = getpass('Enter new Superadmin password: ')
+        if not password:
+            raise CommandError('A non-empty password is required.')
 
-        # 1. Primary superadmin
         user, created = User.objects.get_or_create(
             email=email,
             defaults={
@@ -41,6 +48,12 @@ class Command(BaseCommand):
                 'is_active': True,
             }
         )
+
+        try:
+            validate_password(password, user=user)
+        except ValidationError as exc:
+            raise CommandError('; '.join(exc.messages))
+
         user.full_name = name
         user.role = 'SUPER_ADMIN'
         user.is_staff = True
@@ -51,23 +64,5 @@ class Command(BaseCommand):
 
         action = "Created" if created else "Updated"
         self.stdout.write(self.style.SUCCESS(
-            f"Successfully {action} primary superadmin:\n"
-            f"  - Email:    {user.email}\n"
-            f"  - Username: admin / superadmin (supported by FlexibleAuthBackend)\n"
-            f"  - Password: {password}\n"
-            f"  - Role:     {user.role}\n"
-            f"  - Active:   {user.is_active}"
+            f"Successfully {action} superadmin {user.email} (role={user.role}, active={user.is_active})."
         ))
-
-        # 2. Also synchronize other known admin accounts to avoid confusion
-        other_admins = ['admin@bookbridge.edu', 'admin@rcti.ac.in', 'pved95605@gmail.com']
-        for other_email in other_admins:
-            u = User.objects.filter(email=other_email).first()
-            if u:
-                u.set_password(password)
-                u.role = 'SUPER_ADMIN'
-                u.is_staff = True
-                u.is_superuser = True
-                u.is_active = True
-                u.save()
-                self.stdout.write(self.style.SUCCESS(f"Synchronized credentials for: {u.email}"))

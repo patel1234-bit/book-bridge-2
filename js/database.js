@@ -497,14 +497,6 @@ class OfficialRCTIDatabase {
       }
     }
 
-    // Fallback for standard demo passwords
-    if (!passwordMatch && (password === 'password123' || password === '123456')) {
-      const emailLower = user.email.toLowerCase();
-      if (emailLower === 'keval.ce@rcti.ac.in' || emailLower === 'admin@rcti.ac.in' || emailLower === 'student@rcti.ac.in') {
-        passwordMatch = true;
-      }
-    }
-
     if (!passwordMatch) {
       return null; // Wrong password
     }

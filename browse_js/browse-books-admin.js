@@ -73,7 +73,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Listen for Edit / Replace Photo & Delete Button Clicks on Books Container
     const booksContainer = document.getElementById("booksContainer");
     if (booksContainer) {
-        booksContainer.addEventListener("click", (e) => {
+        booksContainer.addEventListener("click", async (e) => {
             // Admin Delete Button Clicked
             const delBtn = e.target.closest(".admin-delete-btn");
             if (delBtn) {
@@ -82,10 +82,16 @@ document.addEventListener("DOMContentLoaded", async () => {
                 if (bookIndex === -1) return;
 
                 if (confirm(`Are you sure you want to delete "${books[bookIndex].title}" from the catalog?`)) {
-                    books.splice(bookIndex, 1);
-                    persistCatalogChanges();
-                    if (typeof applyFilters === "function") applyFilters();
-                    alert("🗑️ Book removed successfully by Admin.");
+                    try {
+                        if (window.BookAPI && typeof window.BookAPI.deleteBook === "function") {
+                            await window.BookAPI.deleteBook(rawId);
+                        }
+                        books.splice(bookIndex, 1);
+                        if (typeof applyFilters === "function") applyFilters();
+                        alert("🗑️ Book removed successfully by Admin.");
+                    } catch (err) {
+                        alert(err.message || "Could not delete book.");
+                    }
                 }
                 return;
             }
@@ -123,11 +129,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
     }
 
+    let editedFileObj = null;
+
     // New Image Selection Preview for Admin Edit Modal
     if (editImageFile) {
         editImageFile.addEventListener("change", (e) => {
             const file = e.target.files[0];
             if (!file) return;
+            editedFileObj = file;
 
             const reader = new FileReader();
             reader.onload = function (event) {
@@ -140,42 +149,59 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Submit Admin Edit Form
     if (editBookForm) {
-        editBookForm.addEventListener("submit", (e) => {
+        editBookForm.addEventListener("submit", async (e) => {
             e.preventDefault();
 
-            const bookId = Number(document.getElementById("editBookId").value);
-            const book = books.find(b => b.id === bookId);
+            const bookId = String(document.getElementById("editBookId").value);
+            const book = books.find(b => String(b.id) === bookId);
             if (!book) return;
 
-            book.title = document.getElementById("editTitle").value.trim();
-            book.author = document.getElementById("editAuthor").value.trim();
-            book.department = document.getElementById("editDepartment").value;
-            book.semester = Number(document.getElementById("editSemester").value);
-            book.category = document.getElementById("editCategory").value;
-            book.type = document.getElementById("editType").value;
-            book.condition = document.getElementById("editCondition").value;
-            book.price = Number(document.getElementById("editPrice").value);
+            const updatedTitle = document.getElementById("editTitle").value.trim();
+            const updatedAuthor = document.getElementById("editAuthor").value.trim();
+            const updatedDept = document.getElementById("editDepartment").value;
+            const updatedSem = Number(document.getElementById("editSemester").value);
+            const updatedCat = document.getElementById("editCategory").value;
+            const updatedType = document.getElementById("editType").value;
+            const updatedCondition = document.getElementById("editCondition").value;
+            const updatedPrice = Number(document.getElementById("editPrice").value);
 
-            // Replace cover photo if Admin selected a new image
-            if (editedBase64Image) {
-                book.image = editedBase64Image;
+            try {
+                if (window.BookAPI && typeof window.BookAPI.updateBook === "function") {
+                    await window.BookAPI.updateBook(bookId, {
+                        title: updatedTitle,
+                        author: updatedAuthor,
+                        branch: updatedDept,
+                        semester: updatedSem,
+                        genre: updatedCat,
+                        mode: updatedType === "Donate" ? "donate" : (updatedType === "Exchange" ? "exchange" : "sell"),
+                        condition: updatedCondition,
+                        price: updatedPrice,
+                        cover_image: editedFileObj || undefined
+                    });
+                }
+                book.title = updatedTitle;
+                book.author = updatedAuthor;
+                book.department = updatedDept;
+                book.semester = updatedSem;
+                book.category = updatedCat;
+                book.type = updatedType;
+                book.condition = updatedCondition;
+                book.price = updatedPrice;
+                if (editedBase64Image) book.image = editedBase64Image;
+
+                if (typeof applyFilters === "function") applyFilters();
+                else if (typeof renderBooks === "function") renderBooks(books);
+
+                const editModalEl = document.getElementById("editBookModal");
+                if (editModalEl && typeof bootstrap !== "undefined") {
+                    const modal = bootstrap.Modal.getInstance(editModalEl);
+                    if (modal) modal.hide();
+                }
+
+                alert(`✅ Success! "${book.title}" details updated by Admin.`);
+            } catch (err) {
+                alert(err.message || "Could not save book updates.");
             }
-
-            persistCatalogChanges();
-
-            if (typeof applyFilters === "function") {
-                applyFilters();
-            } else if (typeof renderBooks === "function") {
-                renderBooks(books);
-            }
-
-            const editModalEl = document.getElementById("editBookModal");
-            if (editModalEl && typeof bootstrap !== "undefined") {
-                const modal = bootstrap.Modal.getInstance(editModalEl);
-                if (modal) modal.hide();
-            }
-
-            alert(`✅ Success! "${book.title}" details and cover photo updated by Admin.`);
         });
     }
 

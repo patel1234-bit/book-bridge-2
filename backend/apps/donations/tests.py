@@ -105,3 +105,48 @@ class DonationAPITests(TestCase):
 
         self.donated_book.refresh_from_db()
         self.assertEqual(self.donated_book.status, 'Donated')
+
+    def test_donation_approval_reserves_book_and_rejects_competing_claims(self):
+        other_claimer = User.objects.create_user(
+            email='claimer2@rcti.ac.in',
+            password='Password123!',
+            full_name='Second Claimer',
+            role='STUDENT',
+        )
+        c1 = DonationClaim.objects.create(
+            claimer=self.claimer,
+            book=self.donated_book,
+            message='Need manual urgently',
+            status='pending',
+        )
+        c2 = DonationClaim.objects.create(
+            claimer=other_claimer,
+            book=self.donated_book,
+            message='Second request',
+            status='pending',
+        )
+
+        self.client.force_authenticate(user=self.donor)
+        res = self.client.patch(f'/api/donations/{c1.id}/', {'status': 'approved'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        self.donated_book.refresh_from_db()
+        c2.refresh_from_db()
+        self.assertEqual(self.donated_book.status, 'Reserved')
+        self.assertEqual(c2.status, 'rejected')
+
+        # New claim on reserved book must be rejected
+        third_claimer = User.objects.create_user(
+            email='claimer3@rcti.ac.in',
+            password='Password123!',
+            full_name='Third Claimer',
+            role='STUDENT',
+        )
+        self.client.force_authenticate(user=third_claimer)
+        res_new = self.client.post(
+            self.donations_url,
+            {'book': self.donated_book.id, 'message': 'Late request'},
+            format='json',
+        )
+        self.assertEqual(res_new.status_code, status.HTTP_400_BAD_REQUEST)
+

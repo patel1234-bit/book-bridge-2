@@ -1,23 +1,24 @@
 services:
   - type: web
     name: bookbridge
-    env: node
+    env: python
     plan: free
-    buildCommand: npm install
-    startCommand: node server.js
-    healthCheckPath: /api/health
+    buildCommand: pip install -r backend/requirements.txt && python backend/manage.py collectstatic --noinput && python backend/manage.py migrate --noinput
+    startCommand: cd backend && daphne -b 0.0.0.0 -p $PORT config.asgi:application
+    healthCheckPath: /api/health/
     autoDeploy: true
 
     envVars:
-      - key: NODE_ENV
-        value: production
+      - key: DEBUG
+        value: "False"
 
-      - key: JWT_SECRET
+      - key: SECRET_KEY
         generateValue: true
 
-      # MySQL Database Configuration (Render MySQL / TiDB / Railway / Aiven)
-      # You can provide DATABASE_URL (e.g. mysql://user:password@host:3306/database)
-      # OR separate MYSQL_* variables below:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+
+      # Database Configuration (Render PostgreSQL / TiDB / Railway / Aiven MySQL)
       - key: DATABASE_URL
         sync: false
 
@@ -32,6 +33,12 @@ services:
       - key: MYSQL_PASSWORD
         sync: false
 
-      # Allowed CORS origins for external frontends or custom domains
+      # Redis URL for multi-worker Channels WebSockets & Cache
+      - key: REDIS_URL
+        sync: false
+
+      # Allowed CORS origins & Frontend URL
       - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
         sync: false

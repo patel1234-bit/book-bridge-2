@@ -95,20 +95,18 @@ class WebRTCSignalingConsumer(AsyncWebsocketConsumer):
     async def _is_user_authorized_for_call(self, user, call_id):
         """
         Verify if the authenticated user has permission to join this WebRTC call session.
+        Requires exact user ID token match in call_id (or superadmin/staff).
         """
         if user.is_superuser or user.is_staff:
             return True
 
         user_role = getattr(user, 'role', '').upper()
-        if user_role in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN'):
+        if user_role in ('SUPER_ADMIN', 'ADMIN'):
             return True
 
-        # If call_id contains participant user ID identifiers
         clean_user_id = str(user.id).replace('-', '').lower()
-        clean_call = call_id.replace('-', '').lower()
-
-        if clean_user_id in clean_call:
+        tokens = [t.replace('-', '').lower() for t in call_id.split('_') if t]
+        if clean_user_id in tokens:
             return True
 
-        # Valid active user participation in university call sessions
-        return True
+        return False

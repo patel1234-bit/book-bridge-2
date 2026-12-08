@@ -8,14 +8,16 @@ from django.conf.urls.static import static
 from django.http import HttpResponse, JsonResponse
 from django.db import connection
 
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.views import TokenRefreshView
 from config.page_views import serve_html_page, statistics_api
 from apps.users.views import (
     RegisterView, CustomLoginView, UserListView, UserAdminDetailView,
     AdminStatsView, UserProfileView, LogoutView,
     ForgotPasswordRequestView, ResetPasswordConfirmView,
-    CurrentUserView, UserRoleUpdateView, UserStatusUpdateView, VerifyResetTokenView
+    CurrentUserView, UserRoleUpdateView, UserStatusUpdateView, VerifyResetTokenView,
+    ThrottledTokenObtainPairView,
 )
+from apps.public_api.views import ContactInquiryView
 from apps.admin_portal.views import AdminOverviewView, AdminAnalyticsView, AdminSystemHealthView, AdminBroadcastNotificationView, AdminReportExportView
 from apps.books.views import BookListCreateView, BookDetailView, WishlistListView, WishlistToggleView, StatisticsAPIView
 from apps.exchange.views import ExchangeProposalListCreateView, ExchangeProposalDetailView
@@ -109,19 +111,29 @@ MIME_MAP = {
 }
 
 
+ALLOWED_ROOT_ASSET_DIRS = {'css', 'js', 'browse_css', 'browse_js', 'browse_images'}
+ALLOWED_ROOT_ASSET_FILES = {
+    'style.css', 'login.css', 'login.js', 'sw.js', 'manifest.json',
+    'logo.png', 'logo.png.jpeg', 'book_bridge.jpg', 'book_sky.jpg', 'ambient_library_bg.png',
+}
+
+
 def serve_root_asset(request, asset_path):
-    # Strict path traversal check: ensure resolved path resides strictly within PROJECT_ROOT
+    # Strict path traversal & explicit asset allowlist check
+    normalized_rel = asset_path.replace('\\', '/').lstrip('/')
+    top_segment = normalized_rel.split('/')[0]
+    if top_segment not in ALLOWED_ROOT_ASSET_DIRS and normalized_rel not in ALLOWED_ROOT_ASSET_FILES:
+        return HttpResponse("Access Denied", status=403)
+
     try:
-        filepath = (PROJECT_ROOT / asset_path).resolve()
+        filepath = (PROJECT_ROOT / normalized_rel).resolve()
         project_root_resolved = PROJECT_ROOT.resolve()
         if not filepath.is_relative_to(project_root_resolved):
             return HttpResponse("Access Denied", status=403)
     except Exception:
         return HttpResponse("Access Denied", status=403)
 
-    # Block sensitive system and configuration extensions
-    blocked_names = {'.env', '.git', 'render.yaml', 'Procfile', 'docker-compose.yml', 'package.json', 'package-lock.json'}
-    if filepath.name.lower() in blocked_names or any(part.startswith('.') for part in filepath.parts):
+    if any(part.startswith('.') for part in filepath.parts):
         return HttpResponse("Access Denied", status=403)
 
     if filepath.exists() and filepath.is_file():
@@ -131,8 +143,37 @@ def serve_root_asset(request, asset_path):
             guessed, _ = mimetypes.guess_type(str(filepath))
             content_type = guessed or 'application/octet-stream'
         with open(filepath, 'rb') as f:
-            return HttpResponse(f.read(), content_type=content_type)
+            resp = HttpResponse(f.read(), content_type=content_type)
+            resp['X-Content-Type-Options'] = 'nosniff'
+            if ext == '.pdf':
+                resp['Content-Disposition'] = f'attachment; filename="{filepath.name}"'
+            return resp
     return HttpResponse("Asset not found", status=404)
+
+
+def serve_media_file(request, media_path):
+    """Safely serves uploaded local media files when cloud object storage (S3/R2) is not configured."""
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    try:
+        filepath = (media_root / media_path).resolve()
+        if not filepath.is_relative_to(media_root):
+            return HttpResponse("Access Denied", status=403)
+    except Exception:
+        return HttpResponse("Access Denied", status=403)
+
+    if filepath.exists() and filepath.is_file():
+        ext = filepath.suffix.lower()
+        content_type = MIME_MAP.get(ext)
+        if not content_type:
+            guessed, _ = mimetypes.guess_type(str(filepath))
+            content_type = guessed or 'application/octet-stream'
+        with open(filepath, 'rb') as f:
+            resp = HttpResponse(f.read(), content_type=content_type)
+            resp['X-Content-Type-Options'] = 'nosniff'
+            if ext == '.pdf':
+                resp['Content-Disposition'] = f'attachment; filename="{filepath.name}"'
+            return resp
+    return HttpResponse("Media file not found", status=404)
 
 
 urlpatterns = [
@@ -198,8 +239,8 @@ urlpatterns = [
     path('api/reset-password/', ResetPasswordConfirmView.as_view()),
     path('api/auth/reset-password', ResetPasswordConfirmView.as_view()),
     path('api/auth/reset-password/', ResetPasswordConfirmView.as_view()),
-    path('api/token/login/', TokenObtainPairView.as_view(), name='api-token-login'),
-    path('api/token/login', TokenObtainPairView.as_view()),
+    path('api/token/login/', ThrottledTokenObtainPairView.as_view(), name='api-token-login'),
+    path('api/token/login', ThrottledTokenObtainPairView.as_view()),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='api-token-refresh'),
     path('api/token/refresh', TokenRefreshView.as_view()),
     path('api/profile', UserProfileView.as_view(), name='api-profile'),
@@ -216,6 +257,10 @@ urlpatterns = [
     path('api/books/<int:pk>', BookDetailView.as_view()),
     path('api/statistics', statistics_api, name='api-statistics'),
     path('api/statistics/', statistics_api),
+    path('api/public/stats', statistics_api, name='api-public-stats'),
+    path('api/public/stats/', statistics_api),
+    path('api/contact', ContactInquiryView.as_view(), name='api-contact'),
+    path('api/contact/', ContactInquiryView.as_view()),
     path('api/admin/stats', AdminStatsView.as_view(), name='api-admin-stats'),
     path('api/admin/stats/', AdminStatsView.as_view()),
     path('api/admin/users', UserListView.as_view(), name='api-admin-users'),
@@ -240,9 +285,11 @@ urlpatterns = [
     path('api/admin/logs/', ActivityLogListView.as_view()),
     path('api/exchanges', ExchangeProposalListCreateView.as_view(), name='api-exchanges'),
     path('api/exchanges/', ExchangeProposalListCreateView.as_view()),
+    path('api/exchanges/<uuid:pk>', ExchangeProposalDetailView.as_view()),
     path('api/exchanges/<uuid:pk>/', ExchangeProposalDetailView.as_view(), name='api-exchange-detail'),
     path('api/donations', DonationClaimListCreateView.as_view(), name='api-donations'),
     path('api/donations/', DonationClaimListCreateView.as_view()),
+    path('api/donations/<int:pk>', DonationClaimDetailView.as_view()),
     path('api/donations/<int:pk>/', DonationClaimDetailView.as_view(), name='api-donation-detail'),
     path('api/messages', ChatMessageListCreateView.as_view(), name='api-messages'),
     path('api/messages/', ChatMessageListCreateView.as_view()),
@@ -290,6 +337,7 @@ urlpatterns = [
     path('api/notifications/', NotificationListView.as_view()),
     path('api/notifications/read', NotificationMarkReadView.as_view(), name='api-notifications-mark-all-read'),
     path('api/notifications/read/', NotificationMarkReadView.as_view()),
+    path('api/notifications/<uuid:pk>/read', NotificationMarkReadView.as_view()),
     path('api/notifications/<uuid:pk>/read/', NotificationMarkReadView.as_view(), name='api-notifications-mark-read'),
 
     # ── API v1 Versioned Endpoint Routes ──────────────────────────────────────
@@ -313,6 +361,11 @@ urlpatterns = [
     # Static Assets & Catch-All Asset Route
     re_path(r'^(?P<asset_path>.+\.(css|js|png|jpg|jpeg|svg|json|ico|woff2|woff|ttf|pdf))$', serve_root_asset),
 ]
+
+if not getattr(settings, 'AWS_STORAGE_BUCKET_NAME', ''):
+    urlpatterns += [
+        re_path(r'^media/(?P<media_path>.+)$', serve_media_file),
+    ]
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

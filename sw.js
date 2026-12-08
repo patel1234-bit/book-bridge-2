@@ -1,13 +1,14 @@
 /**
- * BookBridgee Service Worker
- * Enables offline capability and fast caching for PWA
+ * BookBridge Service Worker
+ * Network-first for HTML/JS/CSS to avoid stale code; bypasses API, WS, and Media routes
  */
 
-const CACHE_NAME = 'bookbridge-v2.1';
+const CACHE_NAME = 'bookbridge-v2.4';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
   '/browse.html',
+  '/sell.html',
   '/exchange.html',
   '/donate.html',
   '/about.html',
@@ -15,6 +16,7 @@ const ASSETS_TO_CACHE = [
   '/dashboard.html',
   '/login.html',
   '/register.html',
+  '/forgot-password.html',
   '/style.css',
   '/js/database.js',
   '/js/api.js',
@@ -46,21 +48,27 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  // Never cache live data: API (books, chats, notifications) and Socket.IO must always hit the network
   const reqUrl = new URL(e.request.url);
-  if (reqUrl.pathname.startsWith('/api/') || reqUrl.pathname.startsWith('/socket.io/')) return;
+  if (
+    reqUrl.origin !== self.location.origin ||
+    reqUrl.pathname.startsWith('/api/') ||
+    reqUrl.pathname.startsWith('/ws/') ||
+    reqUrl.pathname.startsWith('/media/') ||
+    reqUrl.pathname.startsWith('/socket.io/')
+  ) {
+    return;
+  }
+
+  // Network-first strategy so code & HTML updates reflect immediately while offline fallback remains intact
   e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const networked = fetch(e.request)
-        .then((response) => {
-          if (response.status === 200) {
-            const cacheCopy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(e.request, cacheCopy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networked;
-    })
+    fetch(e.request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const cacheCopy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, cacheCopy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(e.request))
   );
 });

@@ -20,14 +20,28 @@ from apps.chat.views import ChatMessageListCreateView
 
 PROJECT_ROOT = Path(settings.BASE_DIR).parent
 
+ALLOWED_ROOT_ASSET_DIRS = {'css', 'js', 'browse_css', 'browse_js', 'browse_images'}
+ALLOWED_ROOT_ASSET_FILES = {
+    'style.css', 'login.css', 'login.js', 'sw.js', 'manifest.json',
+    'logo.png', 'logo.png.jpeg', 'book_bridge.jpg', 'book_sky.jpg', 'ambient_library_bg.png',
+}
+
+
 def serve_static_page(request, page='login.html'):
     if not page.endswith('.html'):
         page = f"{page}.html"
-    filepath = PROJECT_ROOT / page
+    clean_name = os.path.basename(page)
+    try:
+        filepath = (PROJECT_ROOT / clean_name).resolve()
+        if not filepath.is_relative_to(PROJECT_ROOT.resolve()):
+            return HttpResponse("Access Denied", status=403)
+    except Exception:
+        return HttpResponse("Access Denied", status=403)
     if filepath.exists() and filepath.is_file():
         with open(filepath, 'rb') as f:
             return HttpResponse(f.read(), content_type='text/html; charset=utf-8')
-    return HttpResponse("<h2>BookBridgee Online</h2><p><a href='/browse'>Go to Browse Books</a></p>", content_type='text/html; charset=utf-8')
+    return HttpResponse("<h2>BookBridge Online</h2><p><a href='/browse'>Go to Browse Books</a></p>", content_type='text/html; charset=utf-8')
+
 
 MIME_MAP = {
     '.css': 'text/css; charset=utf-8',
@@ -44,8 +58,20 @@ MIME_MAP = {
     '.html': 'text/html; charset=utf-8',
 }
 
+
 def serve_root_asset(request, asset_path):
-    filepath = PROJECT_ROOT / asset_path
+    normalized_rel = asset_path.replace('\\', '/').lstrip('/')
+    top_segment = normalized_rel.split('/')[0]
+    if top_segment not in ALLOWED_ROOT_ASSET_DIRS and normalized_rel not in ALLOWED_ROOT_ASSET_FILES:
+        return HttpResponse("Access Denied", status=403)
+    try:
+        filepath = (PROJECT_ROOT / normalized_rel).resolve()
+        if not filepath.is_relative_to(PROJECT_ROOT.resolve()):
+            return HttpResponse("Access Denied", status=403)
+    except Exception:
+        return HttpResponse("Access Denied", status=403)
+    if any(part.startswith('.') for part in filepath.parts):
+        return HttpResponse("Access Denied", status=403)
     if filepath.exists() and filepath.is_file():
         ext = filepath.suffix.lower()
         content_type = MIME_MAP.get(ext)
@@ -53,7 +79,9 @@ def serve_root_asset(request, asset_path):
             guessed, _ = mimetypes.guess_type(str(filepath))
             content_type = guessed or 'application/octet-stream'
         with open(filepath, 'rb') as f:
-            return HttpResponse(f.read(), content_type=content_type)
+            resp = HttpResponse(f.read(), content_type=content_type)
+            resp['X-Content-Type-Options'] = 'nosniff'
+            return resp
     return HttpResponse("Asset not found", status=404)
 
 def health_check(request):

@@ -224,6 +224,27 @@ window.showAuthPrompt = function (title, desc, redirectUrl = "login.html?redirec
     }
 };
 
+const BRANCH_CODE_TO_NAME = {
+    'ce': 'Computer Engineering',
+    'it': 'Information Technology',
+    'ee': 'Electrical Engineering',
+    'me': 'Mechanical Engineering',
+    'civil': 'Civil Engineering',
+    'ic': 'IC',
+    'ict': 'ICT',
+    'pt': 'Printing Technology',
+    'tmt': 'Textile Manufacturing Technology',
+    'tpt': 'Textile Processing Technology',
+    'math': 'Mathematics',
+    'science': 'Science & Humanities'
+};
+
+function resolveDepartmentName(raw) {
+    const val = (raw || '').trim();
+    if (!val) return '';
+    return BRANCH_CODE_TO_NAME[val.toLowerCase()] || val;
+}
+
 /**
  * Preload URL search params (e.g. ?q=python or ?branch=CE) from Home page
  */
@@ -244,10 +265,11 @@ function initUrlParamsPreload() {
         catSelect.value = cat;
     }
     if (branch && deptSelect) {
+        const canonical = resolveDepartmentName(branch).toLowerCase();
         for (let i = 0; i < deptSelect.options.length; i++) {
             const optVal = (deptSelect.options[i].value || '').toLowerCase();
             const optText = (deptSelect.options[i].text || '').toLowerCase();
-            if (optVal.includes(branch.toLowerCase()) || optText.includes(branch.toLowerCase())) {
+            if (optVal === canonical || optText === canonical) {
                 deptSelect.selectedIndex = i;
                 break;
             }
@@ -298,23 +320,28 @@ function normalizeApiBook(ab) {
 
     const rawSeller = ab.seller || ab.seller_details;
     const sellerData = {
-        id: (rawSeller && rawSeller.id) || ab.sellerId || undefined,
+        id: (rawSeller && rawSeller.id) || ab.sellerId || ab.seller_id || undefined,
         name: (rawSeller && (rawSeller.name || rawSeller.full_name)) || ab.seller_name || "Student Seller",
-        email: (rawSeller && rawSeller.email) || ab.sellerEmail || "student@rcti.ac.in",
+        email: (rawSeller && rawSeller.email) || ab.sellerEmail || "",
         avatarUrl: (rawSeller && rawSeller.avatarUrl) || ''
     };
 
+    const rawBranch = ab.branch || ab.department || "Computer Engineering";
+    const resolvedDept = resolveDepartmentName(rawBranch);
+
     return {
         id: ab.id,
-        sellerId: ab.sellerId || (ab.seller && ab.seller.id),
+        sellerId: ab.sellerId || ab.seller_id || (ab.seller && ab.seller.id),
         title: ab.title || "Untitled Book",
         author: ab.author || "Student Contributor",
-        department: ab.branch || ab.department || "Computer Engineering",
+        branch: rawBranch,
+        department: resolvedDept,
         semester: Number(ab.semester) || 1,
         category: ab.genre || ab.category || ab.subject || "Programming",
         condition: ab.condition || "Good",
         price: isFree ? 0 : Number(ab.price || 0),
         type: isFree ? "Donate" : (isExchange ? "Exchange" : "Sell"),
+        mode: isFree ? "donate" : (isExchange ? "exchange" : "sell"),
         image: bookCover,
         cover: bookCover,
         seller: sellerData,
@@ -335,8 +362,8 @@ function handleLiveNewBook(ab) {
         books[existingIdx] = { ...books[existingIdx], ...normalized };
     } else {
         books.unshift(normalized);
-        if (typeof incrementLiveStat === 'function') {
-            incrementLiveStat('books', 1);
+        if (typeof window.updateLiveStatsUI === 'function') {
+            window.updateLiveStatsUI();
         }
         if (typeof showToast === 'function') {
             showToast(`📚 New book listed: "${normalized.title}"!`, 'info');
@@ -399,46 +426,32 @@ function initCatalogRealtime() {
 async function loadLiveBooksFromAPI() {
     try {
         let apiBooks = [];
-        if (window.BookAPI && typeof window.BookAPI.getBooks === "function") {
+        if (window.BookAPI && typeof window.BookAPI.getBooksPaginated === "function") {
+            let page = 1;
+            let hasNext = true;
+            while (hasNext && page <= 5) {
+                const res = await window.BookAPI.getBooksPaginated({ page });
+                if (res && Array.isArray(res.results)) {
+                    apiBooks.push(...res.results);
+                }
+                hasNext = Boolean(res && res.next);
+                page++;
+            }
+        } else if (window.BookAPI && typeof window.BookAPI.getBooks === "function") {
             apiBooks = await window.BookAPI.getBooks();
         } else {
-            const res = await fetch("/api/books");
+            const res = await fetch("/api/books/");
             if (res.ok) {
                 const data = await res.json();
                 apiBooks = Array.isArray(data) ? data : (data.results || []);
             }
         }
 
-        // Also merge any local books saved in localStorage
-        try {
-            const localCustom = JSON.parse(localStorage.getItem('user_uploaded_books') || '[]');
-            if (Array.isArray(localCustom)) {
-                apiBooks = [...localCustom, ...apiBooks];
-            }
-        } catch (e) {}
-
         if (Array.isArray(apiBooks) && apiBooks.length > 0) {
-            let addedCount = 0;
-            apiBooks.forEach((ab) => {
-                const normalized = normalizeApiBook(ab);
-                if (!normalized) return;
-                const existingIdx = books.findIndex(b => String(b.id) === String(normalized.id));
+            const normalizedLive = apiBooks.map(normalizeApiBook).filter(Boolean);
+            books.splice(0, books.length, ...normalizedLive);
 
-                if (existingIdx >= 0) {
-                    const prevImage = books[existingIdx].image || books[existingIdx].cover;
-                    const defaultCover = "browse_images/books/book" + (((Number(normalized.id || 1) - 1) % 25) + 1) + ".jpg";
-                    const resolvedCover = (normalized.cover && normalized.cover !== window.DEFAULT_BOOK_COVER) ? normalized.cover : (prevImage || defaultCover);
-                    normalized.image = resolvedCover;
-                    normalized.cover = resolvedCover;
-                    books[existingIdx] = { ...books[existingIdx], ...normalized };
-                } else {
-                    // Prepend user-listed books so visitors see them at the top of the catalog
-                    books.unshift(normalized);
-                    addedCount++;
-                }
-            });
-
-            // Re-render catalog with live user-listed books
+            // Re-render catalog strictly from live backend listings (no hardcoded test data)
             if (typeof applyFilters === "function") {
                 applyFilters();
             } else if (typeof renderBooks === "function") {
@@ -446,6 +459,6 @@ async function loadLiveBooksFromAPI() {
             }
         }
     } catch (err) {
-        console.warn("Could not load live user-listed books from backend:", err);
+        console.warn("Could not load live books from backend; keeping fallback catalog:", err);
     }
 }

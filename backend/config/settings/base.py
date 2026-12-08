@@ -25,16 +25,24 @@ import secrets
 _is_prod = bool(os.environ.get('RENDER') or os.environ.get('RENDER_EXTERNAL_HOSTNAME') or os.environ.get('PRODUCTION'))
 DEBUG = os.environ.get('DEBUG', 'False' if _is_prod else 'True').lower() in ('true', '1', 'yes')
 
-SECRET_KEY = os.environ.get('SECRET_KEY', '') or os.environ.get('DJANGO_SECRET_KEY', '')
+SECRET_KEY = (
+    os.environ.get('SECRET_KEY', '')
+    or os.environ.get('DJANGO_SECRET_KEY', '')
+    or os.environ.get('JWT_SECRET', '')
+)
 if not SECRET_KEY:
     if DEBUG or 'test' in sys.argv or os.environ.get('DJANGO_TEST', '').lower() == 'true':
         SECRET_KEY = 'django-insecure-dev-only-secret-key-do-not-use-in-production'
     else:
-        # Generate a secure fallback secret key so deployment never crashes on unconfigured SECRET_KEY
+        import logging as _sec_log
+        _sec_log.getLogger('django.security').warning(
+            "SECRET_KEY env var is not configured! Using ephemeral per-process key; set SECRET_KEY in Render Environment."
+        )
         SECRET_KEY = secrets.token_urlsafe(50)
 
+_default_hosts = '*' if DEBUG else '.onrender.com,localhost,127.0.0.1'
 ALLOWED_HOSTS = [
-    h.strip() for h in os.environ.get('ALLOWED_HOSTS', '*').split(',') if h.strip()
+    h.strip() for h in os.environ.get('ALLOWED_HOSTS', _default_hosts).split(',') if h.strip()
 ]
 if DEBUG and '*' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('*')
@@ -45,6 +53,8 @@ if '.onrender.com' not in ALLOWED_HOSTS:
 _render_host = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
 if _render_host and _render_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_render_host)
+
+FRONTEND_URL = os.environ.get('FRONTEND_URL', '').strip() or (f"https://{_render_host}" if _render_host else '')
 
 # ---------------------------------------------------------------------------
 # APPLICATION DEFINITION
@@ -247,7 +257,7 @@ _mysql_ssl_required = (
 )
 
 _init_vars = ["sql_mode='STRICT_TRANS_TABLES'"]
-if 'tidbcloud.com' in _mysql_host.lower() or 'tidb' in _mysql_host.lower() or os.environ.get('DISABLE_DB_CONSTRAINTS', '').lower() in ('true', '1', 'yes'):
+if os.environ.get('DISABLE_DB_CONSTRAINTS', '').lower() in ('true', '1', 'yes'):
     _init_vars.append("foreign_key_checks=0")
 
 _mysql_options = {
@@ -273,7 +283,7 @@ elif _mysql_ssl_required:
         if os.path.exists(_ca_bundle):
             _mysql_options['ssl'] = {'ca': _ca_bundle}
         else:
-            _mysql_options['ssl'] = True
+            _mysql_options['ssl'] = {}
 
 if (_is_testing or _is_collectstatic) and not os.environ.get('FORCE_MYSQL_TEST'):
     # In-memory test runner for CI / offline test suite execution and static collection
@@ -501,7 +511,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '10000/hour' if _is_testing else '1000/hour',
         'user': '10000/hour' if _is_testing else '5000/hour',
-        'auth': '10000/minute' if _is_testing else '120/minute',     # Login & registration
+        'auth': '10000/minute' if _is_testing else '30/minute',      # Login, registration & password reset
         'ai_chat': '10000/minute' if _is_testing else '60/minute',  # AI Assistant - prevent budget exhaustion
     },
     'DEFAULT_FILTER_BACKENDS': (
@@ -578,16 +588,15 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SESSION_COOKIE_SAMESITE = 'None'
-    CSRF_COOKIE_SAMESITE = 'None'
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    CSRF_COOKIE_SAMESITE = 'Lax'
     SECURE_BROWSER_XSS_FILTER = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = 'DENY'
     SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
-    # CSRF trusted origins
+    # CSRF trusted origins (explicit app origins only, no wildcard *.onrender.com)
     CSRF_TRUSTED_ORIGINS = [
-        'https://*.onrender.com',
         'https://book-bridge-2.onrender.com',
         'https://book-bridge-2-5dbv.onrender.com',
         'https://book-bridge-2-o57m.onrender.com',

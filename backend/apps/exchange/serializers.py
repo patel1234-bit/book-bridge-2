@@ -34,18 +34,33 @@ class ExchangeProposalSerializer(serializers.ModelSerializer):
             if user and target_book.seller == user:
                 raise serializers.ValidationError({'target_book': 'You cannot propose an exchange for your own book.'})
 
-            offered_book = attrs.get('offered_book')
-            if offered_book and user and offered_book.seller != user:
-                raise serializers.ValidationError({'offered_book': 'You can only offer books that you own.'})
+            if target_book.mode != 'exchange':
+                raise serializers.ValidationError({'target_book': 'This book is not listed for exchange.'})
 
-            # Check duplicate pending proposals
+            if target_book.status != 'Available':
+                raise serializers.ValidationError({'target_book': f'This book is currently {target_book.status.lower()} and unavailable for exchange.'})
+
+            offered_book = attrs.get('offered_book')
+            if offered_book:
+                if user and offered_book.seller != user:
+                    raise serializers.ValidationError({'offered_book': 'You can only offer books that you own.'})
+                if offered_book.status != 'Available':
+                    raise serializers.ValidationError({'offered_book': 'The book you are offering must be Available.'})
+
+            # Check duplicate pending or accepted proposals
             if user and ExchangeProposal.objects.filter(
                 proposer=user,
                 target_book=target_book,
-                status='pending'
+                status__in=('pending', 'accepted')
             ).exists():
-                raise serializers.ValidationError('You already have an active pending exchange proposal for this book.')
+                raise serializers.ValidationError('You already have an active exchange proposal for this book.')
         else:
+            # Prevent mutating target_book / offered_book on an existing proposal
+            if 'target_book' in attrs and attrs['target_book'] != self.instance.target_book:
+                raise serializers.ValidationError({'target_book': 'Target book cannot be changed after creating an exchange proposal.'})
+            if 'offered_book' in attrs and attrs['offered_book'] != self.instance.offered_book:
+                raise serializers.ValidationError({'offered_book': 'Offered book cannot be changed after creating an exchange proposal.'})
+
             # Update validation (status transition)
             new_status = attrs.get('status')
             if new_status and new_status != self.instance.status:
@@ -55,13 +70,13 @@ class ExchangeProposalSerializer(serializers.ModelSerializer):
                 is_proposer = user and self.instance.proposer == user
 
                 valid_transitions = {
-                    'pending': ['accepted', 'rejected'],
+                    'pending': ['accepted', 'rejected'] + (['completed'] if is_admin else []),
                     'accepted': ['completed', 'rejected'],
                     'rejected': [],
                     'completed': [],
                 }
 
-                if not is_admin and new_status not in valid_transitions.get(current_status, []):
+                if new_status not in valid_transitions.get(current_status, []):
                     raise serializers.ValidationError(
                         f"Cannot transition status from '{current_status}' to '{new_status}'."
                     )
@@ -72,5 +87,8 @@ class ExchangeProposalSerializer(serializers.ModelSerializer):
 
                 if new_status == 'completed' and not (is_target_seller or is_proposer or is_admin):
                     raise serializers.ValidationError("Only exchange participants or an administrator can mark an exchange as completed.")
+
+                if new_status == 'accepted' and self.instance.target_book.status != 'Available':
+                    raise serializers.ValidationError("Target book is no longer available for exchange.")
 
         return attrs

@@ -58,7 +58,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   registerPWA();
 
   const path = window.location.pathname;
-  if (path.includes('admin')) initAdminPage();
+  if (path.includes('admin')) {
+    // admin.html invokes initAdminPage() strictly after backend JWT admin verification
+  }
   else if (path.includes('browse')) initBrowsePage();
   else if (path.includes('sell')) initSellPage();
   else if (path.includes('exchange')) initExchangePage();
@@ -317,8 +319,13 @@ window.openPDFModal = function(url, title) {
   const iframe = document.getElementById('pdfIframe');
   const titleEl = document.getElementById('pdfModalTitle');
   if (!overlay || !iframe) return;
+  const safeUrl = (typeof sanitizeUrl === 'function') ? sanitizeUrl(url, '') : '';
+  if (!safeUrl || safeUrl.startsWith('data:')) {
+    showToast('Invalid or unsafe PDF link.', 'danger');
+    return;
+  }
   if (titleEl) titleEl.textContent = title || 'Document Viewer';
-  iframe.src = url;
+  iframe.src = safeUrl;
   overlay.classList.add('active');
 };
 
@@ -338,9 +345,10 @@ function showToast(message, type = 'success') {
   toast.className = `toast toast-${type}`;
   toast.innerHTML = `
     <i class="${icons[type] || icons.info} toast-icon"></i>
-    <span class="toast-message">${message}</span>
-    <button class="toast-close" onclick="this.closest('.toast').remove()"><i class="fa-solid fa-xmark"></i></button>
+    <span class="toast-message">${escapeHTML(message)}</span>
+    <button class="toast-close" type="button" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
   `;
+  toast.querySelector('.toast-close')?.addEventListener('click', () => toast.remove());
 
   container.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('show'));
@@ -467,9 +475,7 @@ async function renderBooksGrid(container, books, actionLabel = 'View Details') {
     const rawCover = b.coverUrl || b.cover || b.image || b.cover_url;
     const coverImg = sanitizeUrl((rawCover && rawCover !== window.DEFAULT_BOOK_COVER && typeof rawCover === 'string' && rawCover.trim()) ? rawCover : fallbackCover, fallbackCover);
     const isDigital = b.category === 'digital' && b.pdfUrl;
-    const waNumber = ''; // numbers are never exposed in the UI; contact goes through the consent-based chat
-    const waMsg = encodeURIComponent(`Hi ${rawSellerName}, I found your book "${b.title || 'book'}" on BookBridge! Is it still available?`);
-    const safePdfUrl = encodeURI(b.pdfUrl || '');
+    const safePdfUrl = sanitizeUrl(b.pdfUrl || '', '');
     const bookTitleEscaped = escapeHTML(b.title || 'Academic Book');
     const bookAuthorEscaped = escapeHTML(b.author || 'Unknown');
     const bookBranchEscaped = escapeHTML(b.branch || b.genre || 'Academic');
@@ -478,8 +484,8 @@ async function renderBooksGrid(container, books, actionLabel = 'View Details') {
     const bookCondEscaped = escapeHTML(b.condition || 'Good');
     const bookLocEscaped = escapeHTML((b.location || 'Campus').substring(0, 15));
     const bookStatusEscaped = escapeHTML(b.status || 'Available');
-    const safeId = encodeURIComponent(String(b.id || ''));
-    const safeTitleForAttr = bookTitleEscaped.replace(/'/g, '&#039;');
+    const safeId = escapeHTML(String(b.id || ''));
+    const safeTitleForAttr = bookTitleEscaped;
     const safeActionLabel = escapeHTML(actionLabel);
     const resolvedActionText = actionLabel === 'View Details'
       ? (isDonation ? '<i class="fa-solid fa-gift"></i> Claim Free' : (b.mode === 'exchange' ? '<i class="fa-solid fa-arrows-rotate"></i> Swap' : '<i class="fa-solid fa-cart-shopping"></i> Buy Now'))
@@ -488,10 +494,10 @@ async function renderBooksGrid(container, books, actionLabel = 'View Details') {
     return `
       <div class="book-card">
         <div class="book-card-actions">
-          <button class="card-action-btn ${isWished ? 'active' : ''}" onclick="handleToggleWishlist(event, '${safeId}')" title="Wishlist" aria-label="Toggle wishlist">
+          <button type="button" class="card-action-btn ${isWished ? 'active' : ''}" data-action="wishlist" data-book-id="${safeId}" title="Wishlist" aria-label="Toggle wishlist">
             <i class="${isWished ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
           </button>
-          <button class="card-action-btn" onclick="handleShare('${safeTitleForAttr}', '${safeId}')" title="Share" aria-label="Share book">
+          <button type="button" class="card-action-btn" data-action="share" data-book-id="${safeId}" data-book-title="${safeTitleForAttr}" title="Share" aria-label="Share book">
             <i class="fa-solid fa-share-nodes"></i>
           </button>
         </div>
@@ -531,14 +537,14 @@ async function renderBooksGrid(container, books, actionLabel = 'View Details') {
               ${isDonation ? 'FREE' : '&#8377;' + Number(b.price || 0)}
               ${b.original && b.price > 0 ? '<span class="original-price">&#8377;' + Number(b.original) + '</span>' : ''}
             </div>
-            <button class="btn btn-primary btn-sm" onclick="handleBookAction('${safeId}', '${safeActionLabel}')">${resolvedActionText}</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="book-action" data-book-id="${safeId}" data-label="${safeActionLabel}">${resolvedActionText}</button>
           </div>
 
           <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
-            <button class="btn btn-outline btn-sm" title="Live Chat with Seller" onclick="return openSellerLiveChat(event, '${safeId}')" style="font-size:12px;color:var(--color-primary);border-color:var(--color-primary);padding:4px 10px;">
+            <button type="button" class="btn btn-outline btn-sm" title="Live Chat with Seller" data-action="live-chat" data-book-id="${safeId}" style="font-size:12px;color:var(--color-primary);border-color:var(--color-primary);padding:4px 10px;">
               <i class="fa-solid fa-comments"></i> Live Chat
             </button>
-            ${isDigital ? `<button class="btn-pdf-view" onclick="openPDFModal('${escapeHTML(safePdfUrl)}', '${safeTitleForAttr}')">
+            ${isDigital && safePdfUrl ? `<button type="button" class="btn-pdf-view" data-action="open-pdf" data-pdf-url="${escapeHTML(safePdfUrl)}" data-book-title="${safeTitleForAttr}">
               <i class="fa-solid fa-file-pdf"></i> View PDF
             </button>` : ''}
           </div>
@@ -546,6 +552,21 @@ async function renderBooksGrid(container, books, actionLabel = 'View Details') {
       </div>
     `;
   }).join('');
+
+  if (!container.dataset.bookGridBound) {
+    container.dataset.bookGridBound = 'true';
+    container.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-action]');
+      if (!btn) return;
+      const act = btn.dataset.action;
+      const bId = btn.dataset.bookId;
+      if (act === 'wishlist') handleToggleWishlist(ev, bId);
+      else if (act === 'share') handleShare(btn.dataset.bookTitle || 'Book', bId);
+      else if (act === 'book-action') handleBookAction(bId, btn.dataset.label || 'View Details');
+      else if (act === 'live-chat') openSellerLiveChat(ev, bId);
+      else if (act === 'open-pdf') window.openPDFModal(btn.dataset.pdfUrl, btn.dataset.bookTitle);
+    });
+  }
 }
 
 /* 💬 STUDENT AUTH GATE FOR CHAT */
@@ -677,11 +698,7 @@ window.handleBookAction = async function(bookId, actionLabel) {
       `).join('')
     : `<p style="color: var(--color-gray); font-size: 13px; margin: 0;">No reviews yet for this seller.</p>`;
 
-  const safeBookId = encodeURIComponent(String(bookId || ''));
-  const safeSellerEmail = encodeURIComponent(seller.email || '');
-  const safeSellerName = escapeHTML(seller.name || 'Student').replace(/'/g, '&#039;');
-  const safeTitleShort = escapeHTML((book.title || 'Academic Book').substring(0, 30)).replace(/'/g, '&#039;');
-  const safePdfUrl = encodeURI(book.pdfUrl || '');
+  const safePdfUrl = sanitizeUrl(book.pdfUrl || '', '');
 
   bodyEl.innerHTML = `
     <div style="display: grid; gap: 10px; font-size: 14px; line-height: 1.8;">
@@ -707,15 +724,23 @@ window.handleBookAction = async function(bookId, actionLabel) {
       <h4 style="font-size: 14px; margin-bottom: 10px; font-weight: 600;">Seller Reviews</h4>
       ${reviewsHTML}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-        <button onclick="handleLeaveReview('${safeSellerEmail}', '${safeSellerName}', '${safeBookId}')" class="btn btn-ghost btn-sm" style="font-size:12px;">
+        <button type="button" id="btnModalLeaveReview" class="btn btn-ghost btn-sm" style="font-size:12px;">
           <i class="fa-solid fa-star"></i> Leave a Review
         </button>
-        ${book.pdfUrl ? `<button onclick="openPDFModal('${escapeHTML(safePdfUrl)}', '${safeTitleShort}'); document.getElementById('bookDetailsModal').classList.remove('active');" class="btn btn-ghost btn-sm" style="font-size:12px;">
+        ${safePdfUrl ? `<button type="button" id="btnModalViewPdf" class="btn btn-ghost btn-sm" style="font-size:12px;">
           <i class="fa-solid fa-file-pdf"></i> View PDF
         </button>` : ''}
       </div>
     </div>
   `;
+
+  document.getElementById('btnModalLeaveReview')?.addEventListener('click', () => {
+    handleLeaveReview(seller.email || '', seller.name || 'Student', bookId);
+  });
+  document.getElementById('btnModalViewPdf')?.addEventListener('click', () => {
+    openPDFModal(safePdfUrl, book.title || 'Academic Book');
+    modal.classList.remove('active');
+  });
 
   if (waBtn) {
     if (waBtn.tagName && waBtn.tagName.toLowerCase() === 'a') {
@@ -726,7 +751,7 @@ window.handleBookAction = async function(bookId, actionLabel) {
   }
   const isDonationMode = book.price === 0 || book.mode === 'donate';
   const isExchangeMode = book.mode === 'exchange';
-  const resolvedConfirmLabel = isDonationMode ? 'Claim Book / Contact Donor' : (isExchangeMode ? 'Swap / Contact Student' : 'Buy Book / Contact Seller');
+  const resolvedConfirmLabel = isDonationMode ? 'Claim Donated Book' : (isExchangeMode ? 'Propose Book Swap' : 'Message Seller / Buy');
   confirmBtn.innerHTML = `<i class="fa-solid ${isDonationMode ? 'fa-gift' : (isExchangeMode ? 'fa-arrows-rotate' : 'fa-cart-shopping')}"></i> ${resolvedConfirmLabel}`;
   confirmBtn.onclick = async () => {
     const user = await window.BookAPI.getCurrentUser();
@@ -735,9 +760,37 @@ window.handleBookAction = async function(bookId, actionLabel) {
       setTimeout(() => window.location.href = 'login.html', 1000);
       return;
     }
-    await window.BookAPI.sendMessage(seller.email, `Interested in: ${book.title}`, book.title);
-    showToast(`Request sent to ${seller.name}!`, 'success');
-    modal.classList.remove('active');
+    if (seller.id && String(seller.id) === String(user.id)) {
+      showToast('You cannot request or purchase your own listed book.', 'warning');
+      return;
+    }
+
+    try {
+      if (isDonationMode) {
+        const reason = prompt(`Why do you need "${book.title}"? (Optional message for ${seller.name || 'donor'})`, 'Hi! I need this textbook for my semester studies.');
+        if (reason === null) return;
+        await window.BookAPI.createDonationClaim({ book: book.id, message: reason || 'Requesting this donated book.' });
+        showToast('Donation claim submitted! The donor has been notified.', 'success');
+        modal.classList.remove('active');
+        if (typeof initDonatePage === 'function' && window.location.pathname.includes('donate')) initDonatePage();
+      } else if (isExchangeMode) {
+        const offerTitle = prompt(`Which textbook are you offering to swap for "${book.title}"?`, '');
+        if (!offerTitle || !offerTitle.trim()) return;
+        await window.BookAPI.createExchangeProposal({
+          target_book: book.id,
+          offered_book_title: offerTitle.trim(),
+          note: `Swap offer from ${user.name || user.email}`
+        });
+        showToast('Exchange proposal sent! Track status on the Exchange page.', 'success');
+        modal.classList.remove('active');
+        if (typeof initExchangePage === 'function' && window.location.pathname.includes('exchange')) initExchangePage();
+      } else {
+        modal.classList.remove('active');
+        window.openSellerLiveChat(null, book.id);
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not submit request.', 'danger');
+    }
   };
 
   modal.classList.add('active');
@@ -955,6 +1008,7 @@ async function initSellPage() {
   const btnChange = document.getElementById('btnSellChangePhoto');
   const btnRemove = document.getElementById('btnSellRemovePhoto');
   let selectedCoverBase64 = null;
+  let selectedCoverFile = null;
 
   btnChoose?.addEventListener('click', () => fileGallery?.click());
   btnCamera?.addEventListener('click', () => fileCamera?.click());
@@ -969,6 +1023,7 @@ async function initSellPage() {
       showToast('Image size must be under 10MB', 'warning');
       return;
     }
+    selectedCoverFile = file;
     const reader = new FileReader();
     reader.onload = (e) => {
       selectedCoverBase64 = e.target.result;
@@ -985,6 +1040,7 @@ async function initSellPage() {
   btnChange?.addEventListener('click', () => fileGallery?.click());
   btnRemove?.addEventListener('click', () => {
     selectedCoverBase64 = null;
+    selectedCoverFile = null;
     if (previewBox) previewBox.style.display = 'none';
     if (fileGallery) fileGallery.value = '';
     if (fileCamera) fileCamera.value = '';
@@ -1008,13 +1064,22 @@ async function initSellPage() {
     const semester = parseInt(document.getElementById('sellSemester')?.value) || 1;
     const gtuCode = document.getElementById('sellGtuCode')?.value.trim() || '';
     const condition = document.getElementById('sellCondition')?.value || 'Good';
-    const priceVal = currentMode === 'donate' ? 0 : (parseFloat(document.getElementById('sellPrice')?.value) || 0);
+    const rawPrice = parseFloat(document.getElementById('sellPrice')?.value);
+    const priceVal = (currentMode === 'donate' || currentMode === 'exchange') ? 0 : (isNaN(rawPrice) ? 0 : rawPrice);
     const exchangeFor = currentMode === 'exchange' ? (document.getElementById('sellExchangeFor')?.value.trim() || '') : '';
     const location = document.getElementById('sellLocation')?.value || 'Campus Central Library';
     const description = document.getElementById('sellDescription')?.value.trim() || '';
 
     if (!title || !author || !branch) {
       showToast('Please fill all required fields marked with *', 'warning');
+      return;
+    }
+    if (priceVal < 0) {
+      showToast('Book price cannot be negative.', 'warning');
+      return;
+    }
+    if (currentMode === 'sell' && priceVal <= 0) {
+      showToast('Books listed for sale must have a price greater than ₹0.', 'warning');
       return;
     }
 
@@ -1042,6 +1107,7 @@ async function initSellPage() {
       resource_type: 'Textbook',
       genre: branch,
       subject: branch,
+      cover_image: selectedCoverFile,
       cover: selectedCoverBase64,
       image: selectedCoverBase64
     };
@@ -1098,6 +1164,7 @@ async function initExchangePage() {
   const fileInput = document.getElementById('uploadFileInput');
   const fileList = document.getElementById('uploadFileList');
   let uploadedFileBase64 = null;
+  let uploadedFileObj = null;
 
   if (dropZone && fileInput) {
     dropZone.addEventListener('click', () => fileInput.click());
@@ -1118,10 +1185,11 @@ async function initExchangePage() {
       showToast('Please select an image file', 'warning');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('File size must be under 5MB', 'warning');
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('File size must be under 10MB', 'warning');
       return;
     }
+    uploadedFileObj = file;
     const reader = new FileReader();
     reader.onload = (e) => {
       uploadedFileBase64 = e.target.result;
@@ -1138,7 +1206,7 @@ async function initExchangePage() {
         fileList.innerHTML = `
           <div class="upload-file-item">
             <i class="fa-solid fa-image" style="color: var(--color-primary);"></i>
-            <span class="file-name">${file.name}</span>
+            <span class="file-name">${escapeHTML(file.name)}</span>
             <span class="file-size">${(file.size / 1024).toFixed(1)} KB</span>
             <button type="button" onclick="clearUploadPreview()" style="color: var(--color-danger); cursor: pointer;"><i class="fa-solid fa-xmark"></i></button>
           </div>
@@ -1150,6 +1218,7 @@ async function initExchangePage() {
 
   window.clearUploadPreview = function() {
     uploadedFileBase64 = null;
+    uploadedFileObj = null;
     if (fileList) fileList.innerHTML = '';
     if (dropZone) {
       dropZone.classList.remove('has-preview');
@@ -1199,7 +1268,18 @@ async function initExchangePage() {
     }
 
     const submitBtn = form.querySelector('[type="submit"]');
-    submitBtn.classList.add('btn-loading');
+    const rawPrice = parseFloat(document.getElementById('uploadPrice')?.value);
+    const priceVal = (selectedMode === 'donate' || selectedMode === 'exchange') ? 0 : (isNaN(rawPrice) ? 0 : rawPrice);
+    if (priceVal < 0) {
+      showToast('Price cannot be negative.', 'warning');
+      return;
+    }
+    if (selectedMode === 'sell' && priceVal <= 0) {
+      showToast('Books listed for sale must have a price greater than ₹0.', 'warning');
+      return;
+    }
+
+    submitBtn?.classList.add('btn-loading');
 
     const newBook = {
       title: document.getElementById('uploadTitle').value.trim(),
@@ -1210,29 +1290,103 @@ async function initExchangePage() {
       condition: document.getElementById('uploadCondition')?.value || 'Good',
       description: document.getElementById('uploadDescription')?.value.trim() || '',
       exchangeFor: selectedMode === 'exchange' ? (document.getElementById('uploadExchangeFor')?.value.trim() || '') : '',
-      price: selectedMode === 'donate' ? 0 : (parseFloat(document.getElementById('uploadPrice')?.value) || 0),
+      price: priceVal,
       mode: selectedMode,
       category: 'physical',
+      cover_image: uploadedFileObj,
       cover: uploadedFileBase64 || null
     };
 
-    const saved = await window.BookAPI.addBook(newBook);
-    submitBtn.classList.remove('btn-loading');
-    showToast(`"${saved?.title || newBook.title}" listed successfully!`, 'success');
-    modal?.classList.remove('active');
-    form.reset();
-    window.clearUploadPreview();
-    uploadedFileBase64 = null;
-    selectedMode = 'exchange';
-    modeOptions.forEach((o, i) => o.classList.toggle('active', i === 0));
-    if (exchangeForGroup) exchangeForGroup.style.display = 'block';
-    if (priceGroup) priceGroup.style.display = 'block';
-    fetchAndRender();
+    try {
+      const saved = await window.BookAPI.addBook(newBook);
+      showToast(`"${saved?.title || newBook.title}" listed successfully!`, 'success');
+      modal?.classList.remove('active');
+      form.reset();
+      window.clearUploadPreview();
+      uploadedFileBase64 = null;
+      uploadedFileObj = null;
+      selectedMode = 'exchange';
+      modeOptions.forEach((o, i) => o.classList.toggle('active', i === 0));
+      if (exchangeForGroup) exchangeForGroup.style.display = 'block';
+      if (priceGroup) priceGroup.style.display = 'block';
+      fetchAndRender();
+    } catch (err) {
+      showToast(err.message || 'Could not publish listing. Please check your inputs.', 'danger');
+    } finally {
+      submitBtn?.classList.remove('btn-loading');
+    }
   });
 
+  async function renderUserExchanges() {
+    const activeUser = await window.BookAPI.getCurrentUser();
+    let trackerWrap = document.getElementById('exchangeProposalsSection');
+    if (!activeUser) {
+      if (trackerWrap) trackerWrap.remove();
+      return;
+    }
+    if (!trackerWrap && grid?.parentElement) {
+      trackerWrap = document.createElement('div');
+      trackerWrap.id = 'exchangeProposalsSection';
+      trackerWrap.style.marginTop = '40px';
+      grid.parentElement.appendChild(trackerWrap);
+    }
+    if (!trackerWrap) return;
+
+    try {
+      const proposals = await window.BookAPI.getExchanges();
+      if (!proposals.length) {
+        trackerWrap.innerHTML = '';
+        return;
+      }
+      trackerWrap.innerHTML = `
+        <h3 style="margin-bottom:16px;">My Exchange Proposals (${proposals.length})</h3>
+        <div class="grid-auto">
+          ${proposals.map(p => {
+            const targetTitle = escapeHTML(p.target_book_details?.title || 'Book');
+            const offeredTitle = escapeHTML(p.offered_book_title || p.offered_book_details?.title || 'Proposed Swap');
+            const isOwner = p.target_book_details?.seller?.id && String(p.target_book_details.seller.id) === String(activeUser.id);
+            const pStatus = escapeHTML(p.status || 'pending');
+            const pId = escapeHTML(String(p.id));
+            return `
+              <div class="card" style="padding:18px;">
+                <div class="flex-between" style="margin-bottom:8px;">
+                  <strong>${targetTitle}</strong>
+                  <span class="book-status-badge ${pStatus}">${pStatus.toUpperCase()}</span>
+                </div>
+                <div style="font-size:13px;color:var(--color-gray);margin-bottom:12px;">
+                  Offered swap: <strong>${offeredTitle}</strong> · By ${escapeHTML(p.proposer_details?.name || 'Student')}
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  ${isOwner && p.status === 'pending' ? `<button type="button" class="btn btn-primary btn-sm" data-ex-action="accepted" data-ex-id="${pId}">Accept</button>` : ''}
+                  ${p.status === 'accepted' ? `<button type="button" class="btn btn-primary btn-sm" data-ex-action="completed" data-ex-id="${pId}">Mark Completed</button>` : ''}
+                  ${(p.status === 'pending' || p.status === 'accepted') ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-action="rejected" data-ex-id="${pId}">${isOwner ? 'Reject' : 'Cancel'}</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      if (!trackerWrap.dataset.bound) {
+        trackerWrap.dataset.bound = 'true';
+        trackerWrap.addEventListener('click', async (ev) => {
+          const b = ev.target.closest('[data-ex-action]');
+          if (!b) return;
+          try {
+            await window.BookAPI.updateExchangeStatus(b.dataset.exId, b.dataset.exAction);
+            showToast(`Exchange status updated to ${b.dataset.exAction}.`, 'success');
+            fetchAndRender();
+          } catch (err) {
+            showToast(err.message || 'Failed to update exchange status.', 'danger');
+          }
+        });
+      }
+    } catch (e) {}
+  }
+
   async function fetchAndRender() {
-    const books = await window.BookAPI.getBooks();
-    await renderBooksGrid(grid, books, 'Exchange');
+    const books = await window.BookAPI.getBooks({ mode: 'exchange' });
+    await renderBooksGrid(grid, books, 'Propose Swap');
+    await renderUserExchanges();
   }
 
   fetchAndRender();
@@ -1241,9 +1395,73 @@ async function initExchangePage() {
 /* 🎁 DONATE */
 async function initDonatePage() {
   const grid = document.getElementById('donateBooksGrid');
-  const books = await window.BookAPI.getBooks();
+  const books = await window.BookAPI.getBooks({ mode: 'donate' });
   const donated = books.filter(b => b.price === 0 || b.mode === 'donate');
-  await renderBooksGrid(grid, donated.length > 0 ? donated : books, 'Claim Free');
+  await renderBooksGrid(grid, donated, 'Claim Free');
+
+  // Render authenticated user's donation claims (donor approve/complete or claimer cancel)
+  const activeUser = await window.BookAPI.getCurrentUser();
+  let claimsWrap = document.getElementById('donationClaimsSection');
+  if (!activeUser) {
+    if (claimsWrap) claimsWrap.remove();
+    return;
+  }
+  if (!claimsWrap && grid?.parentElement) {
+    claimsWrap = document.createElement('div');
+    claimsWrap.id = 'donationClaimsSection';
+    claimsWrap.style.marginTop = '40px';
+    grid.parentElement.appendChild(claimsWrap);
+  }
+  if (!claimsWrap) return;
+
+  try {
+    const claims = await window.BookAPI.getDonations();
+    if (!claims.length) {
+      claimsWrap.innerHTML = '';
+      return;
+    }
+    claimsWrap.innerHTML = `
+      <h3 style="margin-bottom:16px;">My Donation Requests (${claims.length})</h3>
+      <div class="grid-auto">
+        ${claims.map(c => {
+          const bTitle = escapeHTML(c.book_details?.title || 'Donated Book');
+          const isDonor = c.book_details?.seller?.id && String(c.book_details.seller.id) === String(activeUser.id);
+          const cStatus = escapeHTML(c.status || 'pending');
+          const cId = escapeHTML(String(c.id));
+          return `
+            <div class="card" style="padding:18px;">
+              <div class="flex-between" style="margin-bottom:8px;">
+                <strong>${bTitle}</strong>
+                <span class="book-status-badge ${cStatus}">${cStatus.toUpperCase()}</span>
+              </div>
+              <div style="font-size:13px;color:var(--color-gray);margin-bottom:12px;">
+                Requested by ${escapeHTML(c.claimer_details?.name || 'Student')} · "${escapeHTML(c.message || '')}"
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${isDonor && c.status === 'pending' ? `<button type="button" class="btn btn-primary btn-sm" data-don-action="approved" data-don-id="${cId}">Approve</button>` : ''}
+                ${c.status === 'approved' ? `<button type="button" class="btn btn-primary btn-sm" data-don-action="completed" data-don-id="${cId}">Mark Handed Over</button>` : ''}
+                ${(c.status === 'pending' || c.status === 'approved') ? `<button type="button" class="btn btn-ghost btn-sm" data-don-action="rejected" data-don-id="${cId}">${isDonor ? 'Reject' : 'Cancel'}</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+    if (!claimsWrap.dataset.bound) {
+      claimsWrap.dataset.bound = 'true';
+      claimsWrap.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-don-action]');
+        if (!b) return;
+        try {
+          await window.BookAPI.updateDonationClaimStatus(b.dataset.donId, b.dataset.donAction);
+          showToast(`Donation status updated to ${b.dataset.donAction}.`, 'success');
+          initDonatePage();
+        } catch (err) {
+          showToast(err.message || 'Failed to update donation status.', 'danger');
+        }
+      });
+    }
+  } catch (e) {}
 }
 
 /* 📬 CONTACT */
@@ -1466,15 +1684,18 @@ Platform: BookBridge (https://bookbridge.in)
     }
 
     const payload = buildEmailPayload(data);
-    const backendResult = await syncBackendContact(data);
-
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = orig;
+    try {
+      const backendResult = await syncBackendContact(data);
+      showToast(`Inquiry submitted online and logged for ${targetEmail}!`, 'success');
+      renderSuccessCard(data, { ...payload, backendResult, methodUsed: 'online' });
+    } catch (err) {
+      showToast(err.message || 'Could not submit inquiry online. Please try email or try again.', 'danger');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
     }
-
-    showToast(`Inquiry submitted online and logged for ${targetEmail}!`, 'success');
-    renderSuccessCard(data, { ...payload, backendResult, methodUsed: 'online' });
   });
 }
 
@@ -1492,7 +1713,7 @@ function initLoginPage() {
         const alertBox = document.createElement('div');
         alertBox.id = 'alreadyLoggedInAlert';
         alertBox.style.cssText = 'background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px; margin-bottom:18px; font-size:14px; color:#166534; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;';
-        alertBox.innerHTML = `<span><i class="fa-solid fa-circle-check me-1"></i> Logged in as <strong>${user.name || user.email}</strong></span> <a href="browse.html" class="btn btn-primary btn-sm" style="height:30px; padding:0 12px; font-size:12px;">Go to Books <i class="fa-solid fa-arrow-right ms-1"></i></a>`;
+        alertBox.innerHTML = `<span><i class="fa-solid fa-circle-check me-1"></i> Logged in as <strong>${escapeHTML(user.name || user.email)}</strong></span> <a href="browse.html" class="btn btn-primary btn-sm" style="height:30px; padding:0 12px; font-size:12px;">Go to Books <i class="fa-solid fa-arrow-right ms-1"></i></a>`;
         formCard.insertBefore(alertBox, form);
       }
     }
@@ -1624,6 +1845,8 @@ function initRegisterPage() {
       email: document.getElementById('regEmail').value.trim(),
       password: document.getElementById('regPassword').value.trim(),
       whatsapp: waInput ? waInput.value.trim() : '',
+      phone_number: waInput ? waInput.value.trim() : '',
+      college_name: 'R. C. Technical Institute (RCTI), Ahmedabad',
       whatsappPrivacy: waPrivacyInput ? waPrivacyInput.value : 'share after I approve',
       whatsappConsent: waConsentInput ? waConsentInput.checked : true
     };
@@ -1660,8 +1883,8 @@ function initRegisterPage() {
     try {
       const user = await window.BookAPI.register(userData);
       if (user) {
-        showToast(`Welcome, ${user.name || 'Student'}! Account created successfully.`, 'success');
-        setTimeout(() => window.location.href = 'login.html', 1200);
+        showToast(`Welcome, ${user.name || 'Student'}! Account created & signed in.`, 'success');
+        setTimeout(() => window.location.href = 'dashboard.html', 900);
       } else {
         showToast('Registration failed. Please try again.', 'danger');
       }
@@ -1687,6 +1910,9 @@ function initRegisterPage() {
 }
 
 /* 🛡️ ADMIN */
+let _adminBranchChart = null;
+let _adminTypeChart = null;
+
 async function initAdminPage() {
   const tbody = document.getElementById('adminBooksTableBody');
   const addBtn = document.getElementById('btnAdminAddBook');
@@ -1695,83 +1921,146 @@ async function initAdminPage() {
   const adminAddForm = document.getElementById('adminAddBookForm');
   const searchInput = document.getElementById('adminBookSearch');
 
-  // Admin tab switching
-  const adminTabBtns = document.querySelectorAll('.admin-tab-btn');
-  const adminContentTabs = document.querySelectorAll('.admin-content-tab');
+  // Verify backend admin session before rendering
+  const currentUser = await window.BookAPI.getCurrentUser();
+  if (!currentUser || !window.BookAPI.isAdminRole(currentUser)) {
+    return;
+  }
 
-  adminTabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tab = btn.dataset.adminTab;
-      adminTabBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      adminContentTabs.forEach(t => t.classList.remove('active'));
-      document.getElementById(`adminTab-${tab}`)?.classList.add('active');
+  // Admin tab switching (bind once)
+  if (!window._adminEventsBound) {
+    window._adminEventsBound = true;
+
+    const adminTabBtns = document.querySelectorAll('.admin-tab-btn');
+    const adminContentTabs = document.querySelectorAll('.admin-content-tab');
+
+    function switchAdminTab(tab) {
+      adminTabBtns.forEach(b => b.classList.toggle('active', b.dataset.adminTab === tab));
+      adminContentTabs.forEach(t => t.classList.toggle('active', t.id === `adminTab-${tab}`));
       if (tab === 'users') fetchAdminUsers();
+    }
+
+    adminTabBtns.forEach(btn => {
+      btn.addEventListener('click', () => switchAdminTab(btn.dataset.adminTab));
     });
-  });
 
-  // Add Book Modal
-  addBtn?.addEventListener('click', () => adminAddModal?.classList.add('active'));
-  closeAdminModal?.addEventListener('click', () => adminAddModal?.classList.remove('active'));
-  adminAddModal?.addEventListener('click', (e) => { if (e.target === adminAddModal) adminAddModal.classList.remove('active'); });
-
-  adminAddForm?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const submitBtn = adminAddForm.querySelector('[type="submit"]');
-    submitBtn.classList.add('btn-loading');
-
-    const bookData = {
-      title: document.getElementById('adminBookTitle').value.trim(),
-      author: document.getElementById('adminBookAuthor').value.trim(),
-      branch: document.getElementById('adminBookBranch').value,
-      semester: parseInt(document.getElementById('adminBookSemester').value) || 1,
-      gtuCode: document.getElementById('adminBookGtuCode').value.trim(),
-      condition: document.getElementById('adminBookCondition').value,
-      price: parseFloat(document.getElementById('adminBookPrice').value) || 0,
-      description: document.getElementById('adminBookDesc').value.trim(),
-      mode: document.getElementById('adminBookMode').value,
-      category: 'official'
-    };
-
-    await window.BookAPI.addBook(bookData);
-    submitBtn.classList.remove('btn-loading');
-    showToast(`"${bookData.title}" added to catalog`, 'success');
-    adminAddModal.classList.remove('active');
-    adminAddForm.reset();
-    fetchAdmin();
-  });
-
-  searchInput?.addEventListener('input', () => {
-    const query = searchInput.value.toLowerCase().trim();
-    document.querySelectorAll('#adminBooksTableBody tr').forEach(row => {
-      row.style.display = row.textContent.toLowerCase().includes(query) ? '' : 'none';
+    document.querySelectorAll('.sidebar-link[data-admin-section]').forEach(link => {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        const sec = link.dataset.adminSection;
+        document.querySelectorAll('.sidebar-link[data-admin-section]').forEach(l => l.classList.remove('active'));
+        link.classList.add('active');
+        if (sec === 'users') {
+          switchAdminTab('users');
+          document.getElementById('adminTab-users')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (sec === 'books') {
+          switchAdminTab('books');
+          document.getElementById('adminTab-books')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (sec === 'analytics') {
+          document.querySelector('.charts-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
     });
-  });
+
+    document.getElementById('btnExportCsv')?.addEventListener('click', () => exportAdminDataCSV());
+
+    addBtn?.addEventListener('click', () => adminAddModal?.classList.add('active'));
+    closeAdminModal?.addEventListener('click', () => adminAddModal?.classList.remove('active'));
+    adminAddModal?.addEventListener('click', (e) => { if (e.target === adminAddModal) adminAddModal.classList.remove('active'); });
+
+    adminAddForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const submitBtn = adminAddForm.querySelector('[type="submit"]');
+      submitBtn?.classList.add('btn-loading');
+
+      const bookData = {
+        title: document.getElementById('adminBookTitle').value.trim(),
+        author: document.getElementById('adminBookAuthor').value.trim(),
+        branch: document.getElementById('adminBookBranch').value,
+        semester: parseInt(document.getElementById('adminBookSemester').value) || 1,
+        gtuCode: document.getElementById('adminBookGtuCode').value.trim(),
+        condition: document.getElementById('adminBookCondition').value,
+        price: parseFloat(document.getElementById('adminBookPrice').value) || 0,
+        description: document.getElementById('adminBookDesc').value.trim(),
+        mode: document.getElementById('adminBookMode').value,
+        category: 'official'
+      };
+
+      try {
+        await window.BookAPI.addBook(bookData);
+        showToast(`"${bookData.title}" added to catalog`, 'success');
+        adminAddModal?.classList.remove('active');
+        adminAddForm.reset();
+        fetchAdmin();
+      } catch (err) {
+        showToast(err.message || 'Failed to add book.', 'danger');
+      } finally {
+        submitBtn?.classList.remove('btn-loading');
+      }
+    });
+
+    searchInput?.addEventListener('input', () => {
+      const query = searchInput.value.toLowerCase().trim();
+      document.querySelectorAll('#adminBooksTableBody tr').forEach(row => {
+        row.style.display = row.textContent.toLowerCase().includes(query) ? '' : 'none';
+      });
+    });
+
+    tbody?.addEventListener('click', (ev) => {
+      const delBtn = ev.target.closest('[data-admin-del-book]');
+      if (delBtn) handleDeleteAdminBook(delBtn.dataset.adminDelBook);
+    });
+
+    document.getElementById('adminUsersTableBody')?.addEventListener('click', async (ev) => {
+      const toggleBtn = ev.target.closest('[data-admin-toggle-user]');
+      if (toggleBtn) {
+        const uid = toggleBtn.dataset.adminToggleUser;
+        const nextActive = toggleBtn.dataset.nextActive === 'true';
+        try {
+          await window.BookAPI.toggleUserStatus(uid, nextActive);
+          showToast(`Account ${nextActive ? 'activated' : 'deactivated'}.`, 'success');
+          fetchAdminUsers();
+        } catch (err) {
+          showToast(err.message || 'Could not update user status.', 'danger');
+        }
+        return;
+      }
+      const delBtn = ev.target.closest('[data-admin-del-user]');
+      if (delBtn) handleDeleteAdminUser(delBtn.dataset.adminDelUser);
+    });
+  }
 
   async function fetchAdmin() {
-    const stats = await window.BookAPI.getAdminStats();
-    const els = {
-      adminStatUsers: stats.totalUsers,
-      adminStatBooks: stats.totalListings,
-      adminStatSwaps: stats.activeSwaps || 0,
-      adminStatDonations: stats.freeDonations || 0
-    };
-    Object.entries(els).forEach(([id, val]) => {
-      const el = document.getElementById(id);
-      if (el) { el.dataset.count = val; el.textContent = val.toLocaleString('en-IN'); }
-    });
+    try {
+      const stats = await window.BookAPI.getAdminStats();
+      if (stats) {
+        const els = {
+          adminStatUsers: stats.totalUsers || 0,
+          adminStatBooks: stats.totalListings || 0,
+          adminStatSwaps: stats.activeSwaps || 0,
+          adminStatDonations: stats.freeDonations || 0
+        };
+        Object.entries(els).forEach(([id, val]) => {
+          const el = document.getElementById(id);
+          if (el) { el.dataset.count = val; el.textContent = Number(val).toLocaleString('en-IN'); }
+        });
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to load admin statistics.', 'danger');
+    }
 
     if (!tbody) return;
-    const books = await window.BookAPI.getBooks();
+    const books = await window.BookAPI.getBooks({ all: 'true' });
+    initAdminCharts(books);
     tbody.innerHTML = books.map(b => `
       <tr>
-        <td><span style="color: var(--color-primary); font-weight: 600;">${escapeHTML(b.gtuCode || b.id?.substring(0, 12) || 'N/A')}</span></td>
+        <td><span style="color: var(--color-primary); font-weight: 600;">${escapeHTML(b.gtuCode || String(b.id || '').substring(0, 12) || 'N/A')}</span></td>
         <td><strong>${escapeHTML(b.title || '')}</strong><br><span style="font-size:12px;color:var(--color-gray);">${escapeHTML(b.author || '')}</span></td>
         <td><span class="badge badge-primary">${escapeHTML(b.branch || 'CE')}</span></td>
         <td>${b.price > 0 ? '&#8377;' + Number(b.price) : 'Free'}</td>
         <td><span class="book-status-badge ${(b.status||'available').toLowerCase()}">${escapeHTML(b.status || 'Available')}</span></td>
         <td style="text-align: right;">
-          <button onclick="handleDeleteAdminBook('${encodeURIComponent(String(b.id || ''))}')" class="btn btn-danger btn-sm" style="height: 32px; padding: 0 12px; font-size: 12px;">Delete</button>
+          <button type="button" data-admin-del-book="${escapeHTML(String(b.id || ''))}" class="btn btn-danger btn-sm" style="height: 32px; padding: 0 12px; font-size: 12px;">Delete</button>
         </td>
       </tr>
     `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--color-gray);padding:24px;">No books found.</td></tr>';
@@ -1779,50 +2068,59 @@ async function initAdminPage() {
 
   async function fetchAdminUsers() {
     const usersTbody = document.getElementById('adminUsersTableBody');
+    const countBadge = document.getElementById('adminUserCount');
     if (!usersTbody) return;
-    const users = await window.BookAPI.getAllUsers();
-    usersTbody.innerHTML = users.map(u => `
-      <tr>
-        <td><strong>${escapeHTML(u.name || '')}</strong></td>
-        <td style="font-size:13px;">${escapeHTML(u.email || '')}</td>
-        <td><span class="badge badge-primary">${escapeHTML(u.branch || 'CE')}</span></td>
-        <td><span class="book-status-badge ${u.role === 'admin' ? 'available' : 'exchanged'}">${escapeHTML(u.role || 'student')}</span></td>
-        <td style="font-size:12px;color:var(--color-gray);">${escapeHTML(u.enrollment || 'N/A')}</td>
-        <td style="text-align: right;">
-          <button onclick="handleDeleteAdminUser('${encodeURIComponent(String(u.id || ''))}')" class="btn btn-danger btn-sm" style="height:28px;padding:0 10px;font-size:12px;">Remove</button>
-        </td>
-      </tr>
-    `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--color-gray);padding:24px;">No users found.</td></tr>';
+    try {
+      const users = await window.BookAPI.getAllUsers();
+      if (countBadge) countBadge.textContent = `${users.length} Users`;
+      usersTbody.innerHTML = users.map(u => {
+        const isActive = u.is_active !== false;
+        const isSelf = String(u.id) === String(currentUser.id);
+        return `
+          <tr>
+            <td><strong>${escapeHTML(u.name || '')}</strong></td>
+            <td style="font-size:13px;">${escapeHTML(u.email || '')}</td>
+            <td><span class="badge badge-primary">${escapeHTML(u.department_name || u.branch || 'CE')}</span></td>
+            <td><span class="book-status-badge ${window.BookAPI.isAdminRole(u) ? 'available' : 'exchanged'}">${escapeHTML(u.role || 'STUDENT')}</span></td>
+            <td style="font-size:12px;color:var(--color-gray);">${escapeHTML(u.enrollment_number || u.enrollment || 'N/A')}</td>
+            <td style="text-align: right; display:flex; gap:6px; justify-content:flex-end;">
+              ${!isSelf ? `<button type="button" data-admin-toggle-user="${escapeHTML(String(u.id || ''))}" data-next-active="${!isActive}" class="btn ${isActive ? 'btn-secondary' : 'btn-primary'} btn-sm" style="height:28px;padding:0 10px;font-size:12px;">${isActive ? 'Deactivate' : 'Activate'}</button>` : ''}
+              ${!isSelf ? `<button type="button" data-admin-del-user="${escapeHTML(String(u.id || ''))}" class="btn btn-danger btn-sm" style="height:28px;padding:0 10px;font-size:12px;">Remove</button>` : '<span style="font-size:12px;color:var(--color-gray);">Current Admin</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--color-gray);padding:24px;">No users found.</td></tr>';
+    } catch (err) {
+      if (countBadge) countBadge.textContent = 'Error';
+      showToast(err.message || 'Could not load users.', 'danger');
+    }
   }
 
+  window._refreshAdminBooks = fetchAdmin;
+  window._refreshAdminUsers = fetchAdminUsers;
   fetchAdmin();
 }
 
 window.handleDeleteAdminBook = async function(id) {
   if (confirm('Delete this book listing?')) {
-    await window.BookAPI.deleteBook(id);
-    showToast('Listing removed', 'success');
-    initAdminPage();
+    try {
+      await window.BookAPI.deleteBook(id);
+      showToast('Listing removed', 'success');
+      if (typeof window._refreshAdminBooks === 'function') window._refreshAdminBooks();
+    } catch (err) {
+      showToast(err.message || 'Could not delete book.', 'danger');
+    }
   }
 };
 
 window.handleDeleteAdminUser = async function(id) {
   if (confirm('Remove this user? This cannot be undone.')) {
-    await window.BookAPI.deleteUser(id);
-    showToast('User removed', 'success');
-    const usersTbody = document.getElementById('adminUsersTableBody');
-    if (usersTbody) {
-      const users = await window.BookAPI.getAllUsers();
-      usersTbody.innerHTML = users.map(u => `
-        <tr>
-          <td><strong>${escapeHTML(u.name || '')}</strong></td>
-          <td style="font-size:13px;">${escapeHTML(u.email || '')}</td>
-          <td><span class="badge badge-primary">${escapeHTML(u.branch || 'CE')}</span></td>
-          <td><span class="book-status-badge ${u.role === 'admin' ? 'available' : 'exchanged'}">${escapeHTML(u.role || 'student')}</span></td>
-          <td style="font-size:12px;">${escapeHTML(u.enrollment || 'N/A')}</td>
-          <td style="text-align:right;"><button onclick="handleDeleteAdminUser('${encodeURIComponent(String(u.id || ''))}')" class="btn btn-danger btn-sm" style="height:28px;padding:0 10px;font-size:12px;">Remove</button></td>
-        </tr>
-      `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--color-gray);">No users found.</td></tr>';
+    try {
+      await window.BookAPI.deleteUser(id);
+      showToast('User removed', 'success');
+      if (typeof window._refreshAdminUsers === 'function') window._refreshAdminUsers();
+    } catch (err) {
+      showToast(err.message || 'Could not delete user.', 'danger');
     }
   }
 };
@@ -1851,14 +2149,32 @@ async function initDashboardPage() {
 
   if (!user) {
     if (greeting) greeting.textContent = 'Please login to view your dashboard.';
+    const loginHtml = `
+      <div class="empty-state">
+        <div class="empty-state-icon">🔒</div>
+        <h3>Student Login Required</h3>
+        <p>Sign in with your student account to manage your listings, messages, and notifications.</p>
+        <a href="login.html?redirect=dashboard.html" class="btn btn-primary btn-sm">Sign In Now</a>
+      </div>
+    `;
+    const g = document.getElementById('dashMyBooksGrid');
+    const m = document.getElementById('dashboardMessagesContent');
+    const n = document.getElementById('dashboardNotificationsContent');
+    if (g) g.innerHTML = loginHtml;
+    if (m) m.innerHTML = loginHtml;
+    if (n) n.innerHTML = loginHtml;
     return;
   }
 
   if (greeting) greeting.textContent = `Welcome back, ${user.name}! 👋`;
   renderSwapMatchmakerBanner('dashMatchmakerContainer');
 
-  const allBooks = await window.BookAPI.getBooks();
-  const myBooks = allBooks.filter(b => b.seller?.id === user.id || b.seller?.email === user.email);
+  const allBooks = await window.BookAPI.getBooks({ all: 'true' });
+  const myBooks = allBooks.filter(b =>
+    (b.seller?.id && String(b.seller.id) === String(user.id)) ||
+    (b.seller_id && String(b.seller_id) === String(user.id)) ||
+    (b.seller?.email && user.email && b.seller.email === user.email)
+  );
   const wishBooks = await window.BookAPI.getWishlistBooks();
 
   // Overview stats
@@ -1980,7 +2296,7 @@ async function initDashboardPage() {
   await renderDashboardMessages(user);
 
   // Notifications Tab
-  renderDashboardNotifications(user, myBooks, allBooks);
+  await renderDashboardNotifications(user);
 }
 
 /* ─── Dashboard: Messages ─── */
@@ -1989,32 +2305,54 @@ async function renderDashboardMessages(user) {
   if (!msgContainer) return;
 
   const msgsBadge = document.getElementById('msgsBadge');
-  const allMsgs = JSON.parse(localStorage.getItem('rcti_gtu_messages') || '[]');
-  const myMsgs = allMsgs.filter(m => m.receiverEmail === user.email || m.senderEmail === user.email);
+  let conversations = [];
 
-  const threads = {};
-  myMsgs.forEach(m => {
-    const partner = m.senderEmail === user.email ? m.receiverEmail : m.senderEmail;
-    const partnerName = m.senderEmail === user.email ? (m.receiverName || partner) : (m.senderName || partner);
-    if (!threads[partner]) threads[partner] = { name: partnerName, messages: [], unread: 0 };
-    threads[partner].messages.push(m);
-    if (m.receiverEmail === user.email) threads[partner].unread++;
-  });
+  if (localStorage.getItem('bb_access_token') && window.BookAPI && typeof window.BookAPI.getConversations === 'function') {
+    try {
+      const apiConvos = await window.BookAPI.getConversations();
+      if (Array.isArray(apiConvos)) {
+        conversations = apiConvos.map(c => ({
+          id: c.otherUser?.id || c.partnerEmail || c.id,
+          email: c.otherUser?.email || c.partnerEmail || '',
+          name: c.otherUser?.name || c.partnerName || 'Student',
+          bookTitle: c.bookTitle || c.book?.title || '',
+          lastText: c.lastMessageText || c.lastMessage || '',
+          timestamp: c.lastMessageAt || c.lastTimestamp || new Date().toISOString(),
+          unread: Number(c.unreadCount) || 0,
+        }));
+      }
+    } catch (e) {}
+  }
 
-  const threadList = Object.entries(threads);
-  const unreadCount = threadList.reduce((sum, [, t]) => sum + t.unread, 0);
+  if (conversations.length === 0) {
+    const allMsgs = JSON.parse(localStorage.getItem('rcti_gtu_messages') || '[]');
+    const myMsgs = allMsgs.filter(m => m.receiverEmail === user.email || m.senderEmail === user.email);
+    const threads = {};
+    myMsgs.forEach(m => {
+      const partner = m.senderEmail === user.email ? m.receiverEmail : m.senderEmail;
+      const partnerName = m.senderEmail === user.email ? (m.receiverName || partner) : (m.senderName || partner);
+      if (!threads[partner]) threads[partner] = { id: partner, email: partner, name: partnerName, lastText: '', timestamp: m.timestamp, bookTitle: '', unread: 0 };
+      threads[partner].lastText = m.text;
+      threads[partner].timestamp = m.timestamp;
+      if (m.bookTitle) threads[partner].bookTitle = m.bookTitle;
+      if (m.receiverEmail === user.email && !m.read) threads[partner].unread++;
+    });
+    conversations = Object.values(threads);
+  }
+
+  const unreadCount = conversations.reduce((sum, t) => sum + (t.unread || 0), 0);
 
   if (msgsBadge) {
     if (unreadCount > 0) { msgsBadge.textContent = unreadCount; msgsBadge.style.display = 'inline-flex'; }
     else msgsBadge.style.display = 'none';
   }
 
-  if (threadList.length === 0) {
+  if (conversations.length === 0) {
     msgContainer.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-icon">💬</div>
         <h3>No Messages Yet</h3>
-        <p>Start a conversation by clicking "View Details" on any book.</p>
+        <p>Start a conversation by clicking "Live Chat" on any book listing.</p>
         <a href="browse.html" class="btn btn-primary btn-sm">Browse Books</a>
       </div>
     `;
@@ -2024,17 +2362,17 @@ async function renderDashboardMessages(user) {
   const colorVars = ['primary', 'secondary', 'info', 'success'];
   msgContainer.innerHTML = `
     <div class="message-thread-list">
-      ${threadList.map(([email, thread]) => {
-        const lastMsg = thread.messages[thread.messages.length - 1];
+      ${conversations.map((thread, idx) => {
         const safeName = escapeHTML(thread.name || 'Student');
         const initials = safeName.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase();
-        const time = lastMsg ? escapeHTML(new Date(lastMsg.timestamp).toLocaleTimeString('en-IN', {hour:'2-digit',minute:'2-digit'})) : '';
-        const colorVar = colorVars[email.length % colorVars.length];
-        const safeBookTitle = lastMsg?.bookTitle ? escapeHTML(lastMsg.bookTitle) : '';
-        const safeText = lastMsg?.text ? escapeHTML(lastMsg.text) : '';
-        const safeEmail = escapeHTML(email);
+        const time = thread.timestamp ? escapeHTML(new Date(thread.timestamp).toLocaleTimeString('en-IN', {hour:'2-digit',minute:'2-digit'})) : '';
+        const colorVar = colorVars[idx % colorVars.length];
+        const safeBookTitle = thread.bookTitle ? escapeHTML(thread.bookTitle) : '';
+        const safeText = thread.lastText ? escapeHTML(thread.lastText) : '';
+        const safeEmail = escapeHTML(thread.email || '');
+        const safeId = escapeHTML(String(thread.id || ''));
         return `
-          <div class="msg-thread-item ${thread.unread > 0 ? 'unread' : ''}" style="cursor: pointer;" data-partner-email="${safeEmail}" data-partner-name="${safeName}">
+          <div class="msg-thread-item ${thread.unread > 0 ? 'unread' : ''}" style="cursor: pointer;" data-partner-id="${safeId}" data-partner-email="${safeEmail}" data-partner-name="${safeName}">
             <div class="msg-avatar" style="background:var(--color-${colorVar});">${initials}</div>
             <div class="msg-thread-content">
               <div class="msg-thread-name">${safeName}</div>
@@ -2049,91 +2387,108 @@ async function renderDashboardMessages(user) {
       }).join('')}
     </div>
     <div class="msg-compose-bar">
-      <input type="text" id="newMsgInput" placeholder="Open BookBridgee Live Chat..." readonly style="cursor: pointer;" onclick="window.toggleChatDrawer ? window.toggleChatDrawer(true) : null">
+      <input type="text" id="newMsgInput" placeholder="Open BookBridge Live Chat..." readonly style="cursor: pointer;" onclick="window.toggleChatDrawer ? window.toggleChatDrawer(true) : null">
       <button class="btn btn-primary btn-sm" onclick="window.toggleChatDrawer ? window.toggleChatDrawer(true) : null" title="Open Live Chat"><i class="fa-solid fa-comments"></i></button>
     </div>
   `;
 
   msgContainer.querySelectorAll('.msg-thread-item').forEach(item => {
     item.addEventListener('click', () => {
+      const pId = item.dataset.partnerId;
       const pEmail = item.dataset.partnerEmail;
       const pName = item.dataset.partnerName;
       if (typeof window.openBookBridgeeChat === 'function') {
-        window.openBookBridgeeChat({ receiverEmail: pEmail, receiverName: pName });
+        window.openBookBridgeeChat({ receiverId: pId, receiverEmail: pEmail, receiverName: pName });
       }
     });
   });
 }
 
 /* ─── Dashboard: Notifications ─── */
-function renderDashboardNotifications(user, myBooks, allBooks) {
+async function renderDashboardNotifications(user) {
   const notifContainer = document.getElementById('dashboardNotificationsContent');
   const notifBadge = document.getElementById('notifBadge');
   if (!notifContainer) return;
 
-  const notifications = [];
+  let notifications = [];
+  let unreadCount = 0;
 
-  if (myBooks.length === 0) {
-    notifications.push({
-      icon: '📚', bg: 'var(--color-primary-light)', color: 'var(--color-primary)',
-      title: 'Start listing your books!',
-      desc: 'Upload books you no longer need and help fellow students save money.',
-      time: 'Just now', unread: true
-    });
+  if (localStorage.getItem('bb_access_token') && window.BookAPI && typeof window.BookAPI.getNotifications === 'function') {
+    try {
+      const res = await window.BookAPI.getNotifications();
+      notifications = Array.isArray(res?.notifications) ? res.notifications : [];
+      unreadCount = Number(res?.count) || notifications.filter(n => !n.is_read).length;
+    } catch (e) {}
   }
 
-  if (myBooks.length > 0) {
-    notifications.push({
-      icon: '✅', bg: 'var(--color-success-light)', color: 'var(--color-success)',
-      title: `Your book "${myBooks[0].title.substring(0, 30)}..." is live`,
-      desc: 'Students can now browse and contact you for this book.',
-      time: new Date(myBooks[0].createdAt).toLocaleDateString('en-IN'), unread: true
-    });
-  }
-
-  const wishlistIds = JSON.parse(localStorage.getItem('rcti_gtu_wishlist') || '[]');
-  if (wishlistIds.length > 0) {
-    notifications.push({
-      icon: '❤️', bg: 'var(--color-danger-light)', color: 'var(--color-danger)',
-      title: `${wishlistIds.length} book${wishlistIds.length > 1 ? 's' : ''} in your wishlist`,
-      desc: 'Check if any wishlisted books have changed their status or price.',
-      time: 'Today', unread: false
-    });
-  }
-
-  const donatedBooks = allBooks.filter(b => b.mode === 'donate');
-  if (donatedBooks.length > 0) {
-    notifications.push({
-      icon: '🎁', bg: 'var(--color-warning-light)', color: 'var(--color-warning)',
-      title: `${donatedBooks.length} free book${donatedBooks.length > 1 ? 's' : ''} available`,
-      desc: 'New free donations have been listed. Claim them before they\'re gone!',
-      time: 'Today', unread: false
-    });
-  }
-
-  notifications.push({
-    icon: '🔔', bg: 'var(--color-info-light)', color: 'var(--color-info)',
-    title: 'Welcome to BookBridge!',
-    desc: `Hi ${user.name.split(' ')[0]}, explore books by your classmates and save on textbooks.`,
-    time: new Date(user.createdAt).toLocaleDateString('en-IN'), unread: false
-  });
-
-  const unreadCount = notifications.filter(n => n.unread).length;
   if (notifBadge) {
     if (unreadCount > 0) { notifBadge.textContent = unreadCount; notifBadge.style.display = 'inline-flex'; }
     else notifBadge.style.display = 'none';
   }
 
-  notifContainer.innerHTML = notifications.map(n => `
-    <div class="notification-item ${n.unread ? 'unread' : ''}">
-      <div class="notif-icon" style="background:${escapeHTML(n.bg)};color:${escapeHTML(n.color)};">${escapeHTML(n.icon)}</div>
-      <div class="notif-content">
-        <div class="notif-title">${escapeHTML(n.title)}</div>
-        <div class="notif-desc">${escapeHTML(n.desc)}</div>
-        <div class="notif-time">${escapeHTML(n.time)}</div>
+  if (notifications.length === 0) {
+    notifContainer.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">🔔</div>
+        <h3>No Notifications Yet</h3>
+        <p>You'll receive alerts here for new messages, exchange proposals, donation claims, and purchases.</p>
       </div>
+    `;
+    return;
+  }
+
+  const iconMap = {
+    MESSAGE: { icon: '💬', bg: 'var(--color-info-light)', color: 'var(--color-info)' },
+    SWAP_PROPOSAL: { icon: '🔄', bg: 'var(--color-primary-light)', color: 'var(--color-primary)' },
+    SWAP_UPDATE: { icon: '✅', bg: 'var(--color-success-light)', color: 'var(--color-success)' },
+    DONATION_CLAIM: { icon: '🎁', bg: 'var(--color-warning-light)', color: 'var(--color-warning)' },
+    DONATION_UPDATE: { icon: '🎁', bg: 'var(--color-success-light)', color: 'var(--color-success)' },
+    SYSTEM: { icon: '🔔', bg: 'var(--color-primary-light)', color: 'var(--color-primary)' }
+  };
+
+  notifContainer.innerHTML = `
+    <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+      ${unreadCount > 0 ? `<button type="button" id="btnMarkAllNotifRead" class="btn btn-ghost btn-sm"><i class="fa-solid fa-check-double"></i> Mark All Read</button>` : ''}
     </div>
-  `).join('');
+    ${notifications.map(n => {
+      const meta = iconMap[n.notification_type] || iconMap.SYSTEM;
+      const isUnread = !n.is_read;
+      const timeStr = n.created_at ? new Date(n.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      return `
+        <div class="notification-item ${isUnread ? 'unread' : ''}" data-notif-id="${escapeHTML(String(n.id))}" data-notif-link="${escapeHTML(n.link || '')}" style="cursor:pointer;">
+          <div class="notif-icon" style="background:${meta.bg};color:${meta.color};">${meta.icon}</div>
+          <div class="notif-content">
+            <div class="notif-title">${escapeHTML(n.title || '')}</div>
+            <div class="notif-desc">${escapeHTML(n.message || '')}</div>
+            <div class="notif-time">${escapeHTML(timeStr)}</div>
+          </div>
+        </div>
+      `;
+    }).join('')}
+  `;
+
+  document.getElementById('btnMarkAllNotifRead')?.addEventListener('click', async () => {
+    try {
+      await window.BookAPI.markAllNotificationsRead();
+      showToast('All notifications marked as read', 'success');
+      renderDashboardNotifications(user);
+    } catch (e) {}
+  });
+
+  notifContainer.querySelectorAll('.notification-item[data-notif-id]').forEach(el => {
+    el.addEventListener('click', async () => {
+      const nid = el.dataset.notifId;
+      const link = el.dataset.notifLink;
+      try {
+        if (nid) await window.BookAPI.markNotificationRead(nid);
+      } catch (e) {}
+      if (link && link.startsWith('/')) {
+        window.location.href = link;
+      } else {
+        renderDashboardNotifications(user);
+      }
+    });
+  });
 }
 
 /* ─── My Books Actions ─── */
@@ -2141,26 +2496,37 @@ window.handleEditMyBook = async function(bookId) {
   const book = await window.BookAPI.getBookById(bookId);
   if (!book) return;
 
-  const newPrice = prompt(`Edit price for "${book.title.substring(0,30)}" (current: ${book.price === 0 ? 'FREE' : '&#8377;' + book.price}):`, book.price);
-  if (newPrice === null) return;
+  const newPriceStr = prompt(`Edit price for "${book.title.substring(0,30)}" (current: ${book.price == 0 ? 'FREE' : '₹' + book.price}):`, book.price);
+  if (newPriceStr === null) return;
+  const parsedPrice = parseFloat(newPriceStr);
+  if (isNaN(parsedPrice) || parsedPrice < 0) {
+    showToast('Please enter a valid non-negative price.', 'warning');
+    return;
+  }
 
-  const newCondition = prompt(`Condition (current: ${book.condition}):`, book.condition) || book.condition;
+  const newCondition = prompt(`Condition (Like New, Good, Fair):`, book.condition) || book.condition;
 
-  if (window.BookDB) {
-    await window.BookDB.updateBook(bookId, {
-      price: parseFloat(newPrice) || 0,
+  try {
+    await window.BookAPI.updateBook(bookId, {
+      price: (book.mode === 'donate' || book.mode === 'exchange') ? 0 : parsedPrice,
       condition: newCondition
     });
+    showToast('Book updated successfully!', 'success');
+    initDashboardPage();
+  } catch (err) {
+    showToast(err.message || 'Could not update book listing.', 'danger');
   }
-  showToast('Book updated successfully!', 'success');
-  initDashboardPage();
 };
 
 window.handleMarkSold = async function(bookId, btn) {
-  if (window.BookDB) await window.BookDB.updateBookStatus(bookId, 'Sold');
-  showToast('Marked as Sold!', 'success');
-  if (btn) { btn.textContent = '✅ Sold'; btn.disabled = true; }
-  setTimeout(() => initDashboardPage(), 1000);
+  try {
+    await window.BookAPI.updateBookStatus(bookId, 'Sold');
+    showToast('Marked as Sold!', 'success');
+    if (btn) { btn.textContent = '✅ Sold'; btn.disabled = true; }
+    setTimeout(() => initDashboardPage(), 800);
+  } catch (err) {
+    showToast(err.message || 'Could not update book status.', 'danger');
+  }
 };
 
 /* ─── Profile WhatsApp Settings ─── */
@@ -2206,6 +2572,7 @@ function initAdminCharts(books) {
   const typeCtx = document.getElementById('typeChartCanvas')?.getContext('2d');
 
   if (branchCtx) {
+    if (_adminBranchChart) { _adminBranchChart.destroy(); _adminBranchChart = null; }
     const counts = { CE: 0, IT: 0, EE: 0, ME: 0, Civil: 0, IC: 0 };
     books.forEach(b => {
       const br = b.branch || 'CE';
@@ -2213,7 +2580,7 @@ function initAdminCharts(books) {
       else counts.CE++;
     });
 
-    new Chart(branchCtx, {
+    _adminBranchChart = new Chart(branchCtx, {
       type: 'doughnut',
       data: {
         labels: Object.keys(counts),
@@ -2227,6 +2594,7 @@ function initAdminCharts(books) {
   }
 
   if (typeCtx) {
+    if (_adminTypeChart) { _adminTypeChart.destroy(); _adminTypeChart = null; }
     const modes = { sell: 0, exchange: 0, donate: 0 };
     books.forEach(b => {
       const m = b.mode || 'sell';
@@ -2234,7 +2602,7 @@ function initAdminCharts(books) {
       else modes.sell++;
     });
 
-    new Chart(typeCtx, {
+    _adminTypeChart = new Chart(typeCtx, {
       type: 'bar',
       data: {
         labels: ['For Sale', 'For Exchange', 'Free Donation'],
@@ -2251,36 +2619,24 @@ function initAdminCharts(books) {
 
 /* 📥 CSV DATA EXPORTER */
 async function exportAdminDataCSV() {
-  const books = await window.BookAPI.getBooks();
-  if (!books || books.length === 0) {
-    showToast('No books data to export', 'warning');
-    return;
+  try {
+    let csvText = '';
+    if (window.BookAPI && typeof window.BookAPI.downloadAdminReport === 'function') {
+      csvText = await window.BookAPI.downloadAdminReport('books');
+    }
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `bookbridge_books_${Date.now()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('Catalog exported to CSV successfully!', 'success');
+  } catch (err) {
+    showToast(err.message || 'CSV export failed.', 'danger');
   }
-
-  let csvContent = 'data:text/csv;charset=utf-8,ID,Title,Author,Branch,Semester,Price,Mode,Status,Seller\n';
-  books.forEach(b => {
-    const row = [
-      `"${b.id}"`,
-      `"${(b.title || '').replace(/"/g, '""')}"`,
-      `"${(b.author || '').replace(/"/g, '""')}"`,
-      `"${b.branch || ''}"`,
-      `"${b.semester || 1}"`,
-      `"${b.price || 0}"`,
-      `"${b.mode || 'sell'}"`,
-      `"${b.status || 'Available'}"`,
-      `"${(b.seller?.name || '').replace(/"/g, '""')}"`
-    ].join(',');
-    csvContent += row + '\n';
-  });
-
-  const encodedUri = encodeURI(csvContent);
-  const link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
-  link.setAttribute('download', `bookbridge_catalog_export_${Date.now()}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  showToast('Catalog exported to CSV successfully!', 'success');
 }
 
 /* ⚡ SWAP MATCHMAKER BANNER RENDERER */
@@ -2291,8 +2647,8 @@ async function renderSwapMatchmakerBanner(containerId) {
   const user = await window.BookAPI.getCurrentUser();
   if (!user) return;
 
-  const allBooks = await window.BookAPI.getBooks();
-  const exchangeBooks = allBooks.filter(b => b.mode === 'exchange' && b.seller?.email !== user.email);
+  const allBooks = await window.BookAPI.getBooks({ mode: 'exchange' });
+  const exchangeBooks = allBooks.filter(b => b.mode === 'exchange' && String(b.seller?.id || '') !== String(user.id || ''));
 
   if (exchangeBooks.length === 0) return;
 
@@ -2301,7 +2657,7 @@ async function renderSwapMatchmakerBanner(containerId) {
   const safeTitle = escapeHTML(matchedBook.title || 'Academic Book');
   const safeBranch = escapeHTML(matchedBook.branch || 'General');
   const safeSemester = escapeHTML(matchedBook.semester || 5);
-  const safeId = encodeURIComponent(String(matchedBook.id || ''));
+  const safeId = escapeHTML(String(matchedBook.id || ''));
 
   container.innerHTML = `
     <div class="matchmaker-banner animate-on-scroll">
@@ -2309,11 +2665,14 @@ async function renderSwapMatchmakerBanner(containerId) {
         <h3>⚡ Perfect Swap Match Found!</h3>
         <p><strong>${sellerName}</strong> has listed <strong>"${safeTitle}"</strong> (${safeBranch} Sem ${safeSemester}). Tap to propose a trade!</p>
       </div>
-      <button onclick="handleBookAction('${safeId}', 'Propose Swap')" class="matchmaker-btn">
+      <button type="button" class="matchmaker-btn" data-match-book-id="${safeId}">
         <i class="fa-solid fa-arrows-rotate"></i> Swap Now
       </button>
     </div>
   `;
+  container.querySelector('[data-match-book-id]')?.addEventListener('click', (ev) => {
+    handleBookAction(ev.currentTarget.dataset.matchBookId, 'Propose Swap');
+  });
 }
 
 

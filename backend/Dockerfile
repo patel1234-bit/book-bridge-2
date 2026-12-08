@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY . /app/
 
+RUN python manage.py collectstatic --noinput --settings=config.settings.base || true
+
 EXPOSE 8000
 
-CMD ["gunicorn", "config.asgi:application", "-k", "uvicorn.workers.UvicornWorker", "--bind", "0.0.0.0:8000"]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]

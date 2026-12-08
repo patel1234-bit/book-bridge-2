@@ -17,6 +17,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const priceCalculatorBox = document.getElementById("priceCalculatorBox");
 
     let uploadedBase64Image = "";
+    let uploadedFileObj = null;
 
     // Condition Multipliers for Exchange Offer Price Calculation
     const conditionMultipliers = {
@@ -30,10 +31,10 @@ document.addEventListener("DOMContentLoaded", () => {
     function updateExchangePrice() {
         if (!typeSelect) return;
         const offerType = typeSelect.value;
-        if (offerType === "Donate") {
+        if (offerType === "Donate" || offerType === "Exchange") {
             if (mrpContainer) mrpContainer.style.display = "none";
             if (priceCalculatorBox) priceCalculatorBox.style.display = "none";
-            if (calculatedPriceEl) calculatedPriceEl.textContent = "Free (Donate)";
+            if (calculatedPriceEl) calculatedPriceEl.textContent = offerType === "Donate" ? "Free (Donate)" : "Free (Book Swap)";
             if (finalPriceInput) finalPriceInput.value = 0;
             return;
         } else {
@@ -60,6 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
         imageFileInput.addEventListener("change", (e) => {
             const file = e.target.files[0];
             if (!file) return;
+            uploadedFileObj = file;
 
             const reader = new FileReader();
             reader.onload = function (event) {
@@ -71,10 +73,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // Handle Form Submission (Add New Book to Catalog, Sync with Backend API & Save to LocalStorage)
+    // Handle Form Submission (Add New Book to Catalog via Backend API)
     if (uploadForm) {
         uploadForm.addEventListener("submit", async (e) => {
             e.preventDefault();
+
+            const currentUser = await window.BookAPI?.getCurrentUser?.();
+            if (!currentUser) {
+                alert("Please login with your student account before listing a book.");
+                window.location.href = "login.html?redirect=browse.html";
+                return;
+            }
 
             const title = document.getElementById("uploadTitle").value.trim();
             const author = document.getElementById("uploadAuthor").value.trim();
@@ -83,25 +92,15 @@ document.addEventListener("DOMContentLoaded", () => {
             const category = document.getElementById("uploadCategory").value;
             const offerType = typeSelect.value;
             const condition = conditionSelect.value;
-            const price = offerType === "Donate" ? 0 : Number(finalPriceInput.value);
+            const price = (offerType === "Donate" || offerType === "Exchange") ? 0 : Number(finalPriceInput.value);
 
-            const finalImage = uploadedBase64Image || window.DEFAULT_BOOK_COVER || "browse_images/books/book1.jpg";
+            if (!title || !author || price < 0 || (offerType === "Sell" && price <= 0)) {
+                alert("Please enter valid book title, author, and positive price.");
+                return;
+            }
 
-            const newBook = {
-                id: Date.now(),
-                title: title,
-                author: author,
-                department: department,
-                semester: semester,
-                category: category,
-                condition: condition,
-                price: price,
-                type: offerType,
-                image: finalImage,
-                cover: finalImage
-            };
-
-            // Sync with backend SQLite / MySQL database if API is available
+            const modeVal = offerType === "Donate" ? "donate" : (offerType === "Exchange" ? "exchange" : "sell");
+            let savedBook = null;
             if (window.BookAPI && typeof window.BookAPI.addBook === "function") {
                 const apiPayload = {
                     title: title,
@@ -109,86 +108,45 @@ document.addEventListener("DOMContentLoaded", () => {
                     branch: department,
                     semester: semester,
                     gtu_code: "",
-                    gtuCode: "",
                     condition: condition,
                     price: price,
-                    mode: offerType === "Donate" ? "donate" : (offerType === "Exchange" ? "exchange" : "sell"),
+                    original_price: Number(mrpInput ? mrpInput.value : 0) || null,
+                    mode: modeVal,
                     resource_type: category || "Textbook",
-                    resourceType: category || "Textbook",
-                    category: "physical",
                     genre: department,
                     subject: title,
-                    cover: uploadedBase64Image || "",
-                    image: uploadedBase64Image || "",
-                    coverUrl: uploadedBase64Image || ""
+                    cover_image: uploadedFileObj || undefined
                 };
                 try {
-                    const savedBook = await window.BookAPI.addBook(apiPayload);
-                    if (savedBook && savedBook.id) {
-                        newBook.id = savedBook.id;
-                        newBook.sellerId = savedBook.sellerId;
-                        if (savedBook.seller) newBook.seller = savedBook.seller;
-                    }
+                    savedBook = await window.BookAPI.addBook(apiPayload);
                 } catch (apiErr) {
-                    console.warn("Backend API upload fallback to local:", apiErr);
+                    alert(apiErr.message || "Failed to publish book. Please check your details and try again.");
+                    return;
                 }
             }
 
-            // Prepend new book to global books array
-            books.unshift(newBook);
-
-            // Persist user uploaded books in localStorage
-            try {
-                const existingCustom = JSON.parse(localStorage.getItem("user_uploaded_books") || "[]");
-                existingCustom.unshift(newBook);
-                localStorage.setItem("user_uploaded_books", JSON.stringify(existingCustom));
-            } catch (err) {
-                console.error("Failed to save book to localStorage:", err);
-            }
-
-            // Sync to unified BookDB / localStorage for dashboard & exchange integration
-            try {
-                const currentUser = JSON.parse(localStorage.getItem('rcti_gtu_current_user') || 'null');
-                const unifiedBook = {
-                    id: 'bk-' + newBook.id,
-                    title: title,
-                    author: author,
+            const resolvedBook = typeof normalizeApiBook === "function" && savedBook
+                ? normalizeApiBook(savedBook)
+                : {
+                    id: savedBook?.id || Date.now(),
+                    title,
+                    author,
+                    department,
                     branch: department,
-                    semester: semester,
-                    genre: category,
-                    condition: condition,
-                    price: price,
-                    mode: offerType === 'Donate' ? 'donate' : 'exchange',
-                    cover: uploadedBase64Image || window.DEFAULT_BOOK_COVER || "browse_images/books/book1.jpg",
-                    status: 'available',
-                    category: 'physical',
-                    seller: currentUser ? {
-                        id: currentUser.id || 'usr-1',
-                        name: currentUser.name || 'Student Seller',
-                        email: currentUser.email || 'student@rcti.edu',
-                        role: currentUser.role || 'student',
-                        whatsapp: currentUser.whatsapp || ''
-                    } : {
-                        id: 'usr-guest',
-                        name: 'Student Seller',
-                        email: 'student@rcti.edu',
-                        role: 'student',
-                        whatsapp: ''
-                    },
-                    createdAt: new Date().toISOString()
+                    semester,
+                    category,
+                    condition,
+                    price,
+                    type: offerType,
+                    mode: modeVal,
+                    image: savedBook?.cover || uploadedBase64Image || window.DEFAULT_BOOK_COVER,
+                    cover: savedBook?.cover || uploadedBase64Image || window.DEFAULT_BOOK_COVER
                 };
 
-                const existingUnified = JSON.parse(localStorage.getItem('rcti_gtu_lab_manual_books') || '[]');
-                existingUnified.unshift(unifiedBook);
-                localStorage.setItem('rcti_gtu_lab_manual_books', JSON.stringify(existingUnified));
-            } catch (err) {
-                console.error("Failed to sync unified book catalog:", err);
-            }
+            books.unshift(resolvedBook);
 
-            // Increment Live Counter Stats (Books & Exchanges)
-            if (typeof incrementLiveStat === "function") {
-                incrementLiveStat("books", 1);
-                incrementLiveStat("exchanges", 1);
+            if (typeof window.updateLiveStatsUI === "function") {
+                window.updateLiveStatsUI();
             }
 
             // Re-render books grid

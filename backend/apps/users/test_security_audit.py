@@ -257,3 +257,69 @@ class SecurityAuditComprehensiveTests(TestCase):
 
         self.user_b.refresh_from_db()
         self.assertEqual(self.user_b.full_name, xss_name)
+
+    def test_09_password_reset_does_not_leak_tokens_and_verifies_uid(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        res_req = self.client.post('/api/auth/forgot-password/', {'email': self.user_a.email}, format='json')
+        self.assertEqual(res_req.status_code, status.HTTP_200_OK)
+        self.assertNotIn('reset_token', res_req.data)
+        self.assertNotIn('reset_uid', res_req.data)
+        self.assertNotIn('reset_url', res_req.data)
+
+        uid = urlsafe_base64_encode(force_bytes(self.user_a.pk))
+        token = default_token_generator.make_token(self.user_a)
+
+        res_verify_ok = self.client.get(f'/api/auth/verify-reset-token/{token}/?uid={uid}')
+        self.assertEqual(res_verify_ok.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_verify_ok.data.get('valid'))
+
+        res_verify_bad = self.client.get(f'/api/auth/verify-reset-token/bad-token-123/?uid={uid}')
+        self.assertEqual(res_verify_bad.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(res_verify_bad.data.get('valid'))
+
+    def test_10_root_asset_allowlist_blocks_sensitive_files(self):
+        for blocked in ('/server.js', '/render.yaml', '/backend/config/settings/base.py'):
+            res = self.client.get(blocked)
+            self.assertIn(res.status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+
+    def test_11_contact_inquiry_endpoint(self):
+        res_bad = self.client.post('/api/contact/', {'name': 'Test'}, format='json')
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_ok = self.client.post(
+            '/api/contact/',
+            {
+                'name': 'Student A',
+                'email': 'student_a@gtu.ac.in',
+                'subject': 'Help',
+                'message': 'Need assistance with a listing.',
+            },
+            format='json',
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
+
+    async def test_12_websocket_room_and_call_authorization_fails_closed(self):
+        from apps.chat.consumers import ChatConsumer
+        from apps.calls.consumers import WebRTCSignalingConsumer
+
+        chat_consumer = ChatConsumer()
+        call_consumer = WebRTCSignalingConsumer()
+
+        # Non-participant user_b must not enter user_a_user_c room or arbitrary room
+        allowed_chat = await chat_consumer._is_user_authorized_for_room(
+            self.user_b, f"chat_{self.user_a.id}_{self.admin_user.id}"
+        )
+        self.assertFalse(allowed_chat)
+
+        allowed_self = await chat_consumer._is_user_authorized_for_room(
+            self.user_a, f"chat_{self.user_a.id}_{self.user_b.id}"
+        )
+        self.assertTrue(allowed_self)
+
+        # Call consumer denies user not in participants of existing call / invalid call id
+        allowed_call = await call_consumer._is_user_authorized_for_call(self.user_b, "nonexistent-call-id")
+        self.assertFalse(allowed_call)
+

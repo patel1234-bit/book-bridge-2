@@ -19,14 +19,14 @@ def serve_html_page(filename):
                 response = HttpResponse(f.read(), content_type='text/html; charset=utf-8')
                 response['Cache-Control'] = 'no-cache, must-revalidate'
                 return response
-        raise Http404(f"Page {filename} not found at {file_path}")
+        raise Http404("Page not found.")
     return view
 
 
 def statistics_api(request):
     """
     Returns real-time platform statistics computed purely from Django ORM database records with caching.
-    No fake or hardcoded baseline numbers.
+    No fake or hardcoded baseline numbers. Never caches empty fallback values on DB errors.
     """
     from django.core.cache import cache
     cache_key = 'bookbridge_public_platform_statistics'
@@ -35,40 +35,21 @@ def statistics_api(request):
         return JsonResponse(cached)
 
     try:
-        from django.db.models import Count, Q
-        from apps.books.models import Book
-        from apps.users.models import User
-        from apps.exchange.models import ExchangeProposal
-        from apps.donations.models import DonationClaim
-
-        active_students = User.objects.filter(is_active=True, role__iexact='STUDENT').count()
-        book_stats = Book.objects.aggregate(
-            books_listed=Count('id', filter=Q(status='Available')),
-            books_donated=Count('id', filter=Q(mode='donate'))
-        )
-        books_listed = book_stats['books_listed'] or 0
-        books_donated = book_stats['books_donated'] or 0
-
-        successful_exchanges = ExchangeProposal.objects.filter(status='completed').count()
-        completed_donations = DonationClaim.objects.filter(status__in=['approved', 'completed']).count()
+        from apps.books.views import compute_platform_statistics
+        payload = compute_platform_statistics()
+        cache.set(cache_key, payload, timeout=30)
+        return JsonResponse(payload)
     except Exception:
-        active_students = 0
-        books_listed = 0
-        successful_exchanges = 0
-        books_donated = 0
-        completed_donations = 0
-
-    payload = {
-        'active_students': active_students,
-        'books_listed': books_listed,
-        'successful_exchanges': successful_exchanges,
-        'books_donated': books_donated,
-        'completed_donations': completed_donations,
-        'students': active_students,
-        'books': books_listed,
-        'exchanges': successful_exchanges,
-        'donated': books_donated,
-    }
-    cache.set(cache_key, payload, timeout=30)
-    return JsonResponse(payload)
+        return JsonResponse({
+            'active_students': 0,
+            'books_listed': 0,
+            'successful_exchanges': 0,
+            'books_donated': 0,
+            'completed_donations': 0,
+            'saved': 0,
+            'students': 0,
+            'books': 0,
+            'exchanges': 0,
+            'donated': 0,
+        })
 

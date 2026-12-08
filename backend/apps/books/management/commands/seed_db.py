@@ -3,18 +3,21 @@ from apps.users.models import User
 from apps.books.models import Book
 
 class Command(BaseCommand):
-    help = 'Seeds initial users and GTU textbooks into the BookBridgee database.'
+    help = 'Seeds initial demo users (without overwriting existing accounts) and GTU textbooks into the BookBridge database.'
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--reset-passwords',
+            action='store_true',
+            help='Reset passwords for existing seeded demo accounts (local development only).'
+        )
 
     def handle(self, *args, **options):
-        self.stdout.write(self.style.SUCCESS('Seeding initial BookBridgee data...'))
+        reset_passwords = options.get('reset_passwords', False)
+        self.stdout.write(self.style.SUCCESS('Seeding initial BookBridge data...'))
 
-        # Create/Update Standard Demo Accounts & User Account
         demo_accounts = [
-            {'email': 'admin@rcti.ac.in', 'name': 'RCTI Admin', 'role': 'SUPER_ADMIN', 'is_staff': True, 'is_superuser': True, 'pass': 'password123'},
-            {'email': 'keval.ce@rcti.ac.in', 'name': 'Keval (Student Lead)', 'role': 'STUDENT', 'is_staff': False, 'is_superuser': False, 'pass': 'password123'},
-            {'email': 'student@rcti.ac.in', 'name': 'Demo Student', 'role': 'STUDENT', 'is_staff': False, 'is_superuser': False, 'pass': 'password123'},
-            {'email': 'prajapatived814@gmail.com', 'name': 'Ved Prajapati', 'role': 'STUDENT', 'is_staff': False, 'is_superuser': False, 'pass': 'password123'},
-            {'email': 'admin@bookbridge.edu', 'name': 'System Administrator', 'role': 'SUPER_ADMIN', 'is_staff': True, 'is_superuser': True, 'pass': 'Admin@123456'},
+            {'email': 'student@rcti.ac.in', 'name': 'Demo Student', 'role': 'STUDENT', 'is_staff': False, 'is_superuser': False, 'pass': 'DemoStudent@2026!'},
         ]
         student_user = None
         for acc in demo_accounts:
@@ -27,13 +30,16 @@ class Command(BaseCommand):
                     'is_superuser': acc['is_superuser']
                 }
             )
-            u.set_password(acc['pass'])
-            u.is_active = True
-            u.full_name = acc['name']
-            u.save()
+            if created or reset_passwords:
+                u.set_password(acc['pass'])
+                u.is_active = True
+                u.full_name = acc['name']
+                u.save()
+                self.stdout.write(f"Configured account: {u.email}")
+            else:
+                self.stdout.write(f"Account already exists (preserved): {u.email}")
             if acc['email'] == 'student@rcti.ac.in':
                 student_user = u
-            self.stdout.write(f"Configured account: {u.email} (password: {acc['pass']})")
 
 
         # Seed GTU Books

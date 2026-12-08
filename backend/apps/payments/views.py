@@ -1,8 +1,11 @@
 import os
+import re
 import uuid
+import hashlib
 import logging
 from decimal import Decimal
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -12,6 +15,7 @@ from rest_framework.pagination import PageNumberPagination
 from apps.books.models import Book
 from apps.notifications.models import push_notification
 from apps.analytics.models import log_activity
+from apps.users.permissions import IsBookBridgeeAdmin
 from .models import Order, SellerPaymentAccount, PaymentWebhookEvent
 from .serializers import (
     OrderSerializer,
@@ -43,17 +47,12 @@ class WalletBalanceView(APIView):
         route_status = get_route_status()
 
         # Calculate buyer/seller metrics from verified orders
-        user_orders = Order.objects.filter(buyer=request.user)
-        user_sales = Order.objects.filter(seller=request.user)
-
-        escrow_held = sum(
-            (o.amount for o in user_orders.filter(order_status='RESERVED')),
-            Decimal('0.00')
-        )
-        completed_sales_total = sum(
-            (s.seller_amount for s in user_sales.filter(payment_status='PAID')),
-            Decimal('0.00')
-        )
+        escrow_held = Order.objects.filter(buyer=request.user, order_status='RESERVED').aggregate(
+            total=Sum('amount')
+        )['total'] or Decimal('0.00')
+        completed_sales_total = Order.objects.filter(seller=request.user, payment_status='PAID').aggregate(
+            total=Sum('seller_amount')
+        )['total'] or Decimal('0.00')
 
         modes = ['CAMPUS_DEAL', 'DIRECT_HANDOVER', 'OFFLINE_UPI']
         if creds['is_configured']:
@@ -104,6 +103,13 @@ class CreatePaymentIntentView(APIView):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
+                # Verify book listing mode and price
+                if book.mode != 'sell':
+                    return Response(
+                        {'error': f"This book is listed for '{book.mode}', not direct purchase."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Verify book availability
                 if book.status != 'Available':
                     return Response(
@@ -113,6 +119,11 @@ class CreatePaymentIntentView(APIView):
 
                 # Use official database price
                 book_price = Decimal(str(book.price))
+                if book_price <= Decimal('0.00'):
+                    return Response(
+                        {'error': 'Book price must be greater than ₹0 for checkout.'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
                 platform_fee, seller_amount = calculate_fees(book_price)
 
                 # Generate clean unique order reference
@@ -221,22 +232,21 @@ class CreatePaymentIntentView(APIView):
                 book.status = 'Reserved'
                 book.save(update_fields=['status', 'updated_at'])
 
-                # Notify seller
-                push_notification(
-                    recipient=book.seller,
-                    title="New Campus Book Request",
-                    message=f"{request.user.full_name} wants to meet on campus for '{book.title}' (₹{book_price}). Pickup preference: {pickup_pref}.",
-                    notification_type='SYSTEM',
-                    link='dashboard.html'
-                )
-
-                # Notify buyer
+                # Notify seller & buyer (DB rows saved atomically; WS pushed on commit)
+                if book.seller:
+                    push_notification(
+                        recipient=book.seller,
+                        title="New Campus Book Request",
+                        message=f"{request.user.full_name} wants to meet on campus for '{book.title}' (₹{book_price}). Pickup preference: {pickup_pref}.",
+                        notification_type='SYSTEM',
+                        link='/dashboard.html'
+                    )
                 push_notification(
                     recipient=request.user,
                     title="Campus Handover Initiated",
-                    message=f"Meetup request for '{book.title}' registered. Coordinate with {book.seller.full_name} and inspect the book before paying.",
+                    message=f"Meetup request for '{book.title}' registered. Coordinate with {book.seller.full_name if book.seller else 'the seller'} and inspect the book before paying.",
                     notification_type='SYSTEM',
-                    link='dashboard.html'
+                    link='/dashboard.html'
                 )
 
                 log_activity(
@@ -323,11 +333,28 @@ class VerifyPaymentView(APIView):
                             'error': 'No corresponding BookBridgee order found for this payment.'
                         }, status=status.HTTP_404_NOT_FOUND)
 
-                # Ensure order belongs to current user (unless staff)
+                # Ensure order belongs to current user (unless staff/admin)
                 if order.buyer_id != request.user.id and not request.user.is_staff:
                     return Response({
                         'error': 'Unauthorized access to this order.'
                     }, status=status.HTTP_403_FORBIDDEN)
+
+                # Prevent payment substitution: order must be ONLINE_RAZORPAY and match razorpay_order_id
+                if order.payment_method != 'ONLINE_RAZORPAY':
+                    return Response({
+                        'error': 'This order is not configured for online Razorpay payment verification.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                if not order.razorpay_order_id or order.razorpay_order_id != razorpay_order_id:
+                    return Response({
+                        'error': 'Razorpay order ID mismatch for the specified BookBridge order.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                # Prevent replay of an already captured razorpay_payment_id across different orders
+                if Order.objects.filter(razorpay_payment_id=razorpay_payment_id).exclude(pk=order.pk).exists():
+                    return Response({
+                        'error': 'This payment ID has already been applied to another order.'
+                    }, status=status.HTTP_409_CONFLICT)
 
                 # Idempotency check: if already processed as PAID
                 if order.payment_status == 'PAID':
@@ -339,6 +366,11 @@ class VerifyPaymentView(APIView):
                         'settlement_status': order.settlement_status,
                         'message': 'Payment was already verified and confirmed.'
                     }, status=status.HTTP_200_OK)
+
+                if order.payment_status in ('CANCELLED', 'FAILED'):
+                    return Response({
+                        'error': f'Cannot verify payment for an order in {order.payment_status} state.'
+                    }, status=status.HTTP_409_CONFLICT)
 
                 # Update Order state
                 order.payment_status = 'PAID'
@@ -434,34 +466,57 @@ class RazorpayWebhookView(APIView):
 
         event_data = request.data
         event_type = event_data.get('event', 'unknown')
-        event_id = event_data.get('id') or f"evt_{uuid.uuid4().hex}"
-
-        # Webhook Idempotency Check
-        existing_event = PaymentWebhookEvent.objects.filter(event_id=event_id).first()
-        if existing_event:
-            return Response({'status': 'EVENT_ALREADY_PROCESSED'}, status=status.HTTP_200_OK)
-
-        # Record webhook event
-        PaymentWebhookEvent.objects.create(
-            event_id=event_id,
-            event_type=event_type,
-            payload=event_data,
-            processed=True
+        body_hash = hashlib.sha256(request.body or b'').hexdigest()
+        event_id = (
+            request.headers.get('X-Razorpay-Event-Id')
+            or event_data.get('id')
+            or f"evt_{body_hash[:32]}"
         )
 
-        # Process specific events
+        # Process atomically with idempotency record inside the same transaction
         payload_entity = event_data.get('payload', {}).get('payment', {}).get('entity', {})
         order_entity = event_data.get('payload', {}).get('order', {}).get('entity', {})
 
         rzp_order_id = payload_entity.get('order_id') or order_entity.get('id')
         rzp_payment_id = payload_entity.get('id')
 
-        if rzp_order_id:
-            try:
-                with transaction.atomic():
+        try:
+            with transaction.atomic():
+                if PaymentWebhookEvent.objects.filter(event_id=event_id).exists():
+                    return Response({'status': 'EVENT_ALREADY_PROCESSED'}, status=status.HTTP_200_OK)
+
+                try:
+                    PaymentWebhookEvent.objects.create(
+                        event_id=event_id,
+                        event_type=event_type,
+                        payload=event_data,
+                        processed=True
+                    )
+                except IntegrityError:
+                    return Response({'status': 'EVENT_ALREADY_PROCESSED'}, status=status.HTTP_200_OK)
+
+                if rzp_order_id:
                     order = Order.objects.select_for_update().filter(razorpay_order_id=rzp_order_id).first()
                     if order:
                         if event_type in ('payment.captured', 'order.paid'):
+                            # Validate amount, currency, and captured status if supplied by Razorpay
+                            paid_amount_paise = payload_entity.get('amount') or order_entity.get('amount_paid') or order_entity.get('amount')
+                            if paid_amount_paise is not None:
+                                expected_paise = int((order.amount * Decimal('100')).quantize(Decimal('1')))
+                                if int(paid_amount_paise) < expected_paise:
+                                    logger.warning(
+                                        "[RazorpayWebhookView] Amount mismatch for order %s: expected %s, got %s",
+                                        order.order_number, expected_paise, paid_amount_paise
+                                    )
+                                    return Response({'error': 'Webhook payment amount mismatch.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                            paid_currency = payload_entity.get('currency') or order_entity.get('currency')
+                            if paid_currency and str(paid_currency).upper() != order.currency.upper():
+                                return Response({'error': 'Webhook payment currency mismatch.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                            if event_type == 'payment.captured' and payload_entity.get('status') and payload_entity.get('status') != 'captured':
+                                return Response({'error': 'Payment entity is not captured.'}, status=status.HTTP_400_BAD_REQUEST)
+
                             if order.payment_status != 'PAID':
                                 order.payment_status = 'PAID'
                                 order.order_status = 'PAID'
@@ -480,7 +535,7 @@ class RazorpayWebhookView(APIView):
                                     title="Payment Confirmed",
                                     message=f"Your online payment for '{order.book_title}' has been confirmed.",
                                     notification_type='SYSTEM',
-                                    link='dashboard.html'
+                                    link='/dashboard.html'
                                 )
 
                         elif event_type == 'payment.failed':
@@ -489,7 +544,6 @@ class RazorpayWebhookView(APIView):
                                 order.order_status = 'CANCELLED'
                                 order.save(update_fields=['payment_status', 'order_status', 'updated_at'])
 
-                                # Release book back to Available
                                 if order.book and order.book.status == 'Reserved':
                                     order.book.status = 'Available'
                                     order.book.save(update_fields=['status', 'updated_at'])
@@ -499,10 +553,11 @@ class RazorpayWebhookView(APIView):
                                     title="Payment Failed",
                                     message=f"Payment for '{order.book_title}' was unsuccessful. Please try again.",
                                     notification_type='SYSTEM',
-                                    link='browse.html'
+                                    link='/browse.html'
                                 )
-            except Exception as e:
-                logger.exception(f"[RazorpayWebhookView] Error handling event {event_type}: {e}")
+        except Exception as e:
+            logger.exception(f"[RazorpayWebhookView] Error handling event {event_type}: {e}")
+            return Response({'error': 'Internal webhook processing failure.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response({'status': 'EVENT_PROCESSED', 'event': event_type}, status=status.HTTP_200_OK)
 
@@ -540,11 +595,16 @@ class CancelOrReleasePaymentView(APIView):
                         'message': 'Order cancelled and book returned to Available status.'
                     }, status=status.HTTP_200_OK)
 
-                # Fallback: if only book_id provided and book is Reserved
+                # Only allow the book's seller or an admin to release a Reserved book with no active PENDING/PAID order
                 if book_id:
                     book = Book.objects.select_for_update().filter(pk=book_id, status='Reserved').first()
                     if book:
-                        # Check if no other paid order exists
+                        is_admin = request.user.is_staff or request.user.is_superuser or getattr(request.user, 'role', '').upper() in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN')
+                        if book.seller_id != request.user.id and not is_admin:
+                            return Response({'error': 'You are not authorized to release this reservation.'}, status=status.HTTP_403_FORBIDDEN)
+                        has_active_order = Order.objects.filter(book=book, payment_status__in=('PENDING', 'PAID')).exists()
+                        if has_active_order:
+                            return Response({'error': 'Cannot release a book with an active pending or paid order.'}, status=status.HTTP_409_CONFLICT)
                         book.status = 'Available'
                         book.save(update_fields=['status', 'updated_at'])
                         return Response({
@@ -556,7 +616,7 @@ class CancelOrReleasePaymentView(APIView):
 
         except Exception as e:
             logger.exception(f"[CancelOrReleasePaymentView] Error: {e}")
-            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({'error': 'An unexpected error occurred while cancelling your order.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class BuyerOrdersListView(APIView):
@@ -567,7 +627,7 @@ class BuyerOrdersListView(APIView):
 
     def get(self, request):
         orders = Order.objects.filter(buyer=request.user).select_related('book', 'seller').order_by('-created_at')
-        serializer = OrderSerializer(orders, many=True)
+        serializer = BuyerOrderSummarySerializer(orders, many=True)
         return Response({
             'count': orders.count(),
             'orders': serializer.data
@@ -583,18 +643,14 @@ class SellerSalesListView(APIView):
 
     def get(self, request):
         sales = Order.objects.filter(seller=request.user).select_related('book', 'buyer').order_by('-created_at')
-        serializer = OrderSerializer(sales, many=True)
+        serializer = SellerSaleSummarySerializer(sales, many=True)
         route_status = get_route_status()
         seller_account = SellerPaymentAccount.objects.filter(user=request.user).first()
 
-        total_earnings = sum(
-            (s.seller_amount for s in sales.filter(payment_status='PAID')),
-            Decimal('0.00')
-        )
-        pending_settlement = sum(
-            (s.seller_amount for s in sales.filter(payment_status='PAID').exclude(settlement_status='ROUTE_TRANSFER_EXECUTED')),
-            Decimal('0.00')
-        )
+        total_earnings = sales.filter(payment_status='PAID').aggregate(total=Sum('seller_amount'))['total'] or Decimal('0.00')
+        pending_settlement = sales.filter(payment_status='PAID').exclude(
+            settlement_status='ROUTE_TRANSFER_EXECUTED'
+        ).aggregate(total=Sum('seller_amount'))['total'] or Decimal('0.00')
 
         return Response({
             'count': sales.count(),
@@ -618,18 +674,29 @@ class SellerPaymentAccountView(APIView):
 
     def post(self, request):
         account, _ = SellerPaymentAccount.objects.get_or_create(user=request.user)
-        payout_upi = request.data.get('payout_upi_id', '').strip()
-        bank_last4 = request.data.get('bank_account_last4', '').strip()
-        bank_ifsc = request.data.get('bank_ifsc', '').strip().upper()
+        payout_upi = str(request.data.get('payout_upi_id', '') or '').strip()
+        bank_last4 = str(request.data.get('bank_account_last4', '') or '').strip()
+        bank_ifsc = str(request.data.get('bank_ifsc', '') or '').strip().upper()
 
-        if payout_upi:
+        if payout_upi and not re.match(r'^[\w.\-]{2,64}@[a-zA-Z0-9.\-]{2,32}$', payout_upi):
+            return Response({'error': 'Invalid UPI ID format (expected handle@bank).'}, status=status.HTTP_400_BAD_REQUEST)
+        if bank_last4 and not re.match(r'^\d{4}$', bank_last4):
+            return Response({'error': 'Bank account last 4 digits must be exactly 4 numeric digits.'}, status=status.HTTP_400_BAD_REQUEST)
+        if bank_ifsc and not re.match(r'^[A-Z]{4}0[A-Z0-9]{6}$', bank_ifsc):
+            return Response({'error': 'Invalid 11-character IFSC code format.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        changed = False
+        if payout_upi and payout_upi != account.payout_upi_id:
             account.payout_upi_id = payout_upi
-        if bank_last4:
-            account.bank_account_last4 = bank_last4[-4:]
-        if bank_ifsc:
+            changed = True
+        if bank_last4 and bank_last4 != account.bank_account_last4:
+            account.bank_account_last4 = bank_last4
+            changed = True
+        if bank_ifsc and bank_ifsc != account.bank_ifsc:
             account.bank_ifsc = bank_ifsc
+            changed = True
 
-        if account.account_status == 'NOT_STARTED' and (account.payout_upi_id or account.bank_account_last4):
+        if changed and (account.payout_upi_id or account.bank_account_last4):
             account.account_status = 'PENDING'
 
         account.save()
@@ -643,9 +710,9 @@ class SellerPaymentAccountView(APIView):
 class AdminOrdersListView(APIView):
     """
     Admin Console: Full platform orders & payments oversight.
-    Requires Staff or Admin privileges. Zero private secret exposure.
+    Requires Staff or BookBridge Admin privileges. Zero private secret exposure.
     """
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
 
     def get(self, request):
         orders = Order.objects.all().select_related('book', 'buyer', 'seller').order_by('-created_at')
@@ -659,13 +726,18 @@ class AdminOrdersListView(APIView):
         if method_filter:
             orders = orders.filter(payment_method=method_filter.upper())
 
+        paid_agg = orders.filter(payment_status='PAID').aggregate(
+            total_volume=Sum('amount'),
+            total_fees=Sum('platform_fee'),
+            total_seller_payouts=Sum('seller_amount'),
+        )
+        total_volume = paid_agg['total_volume'] or Decimal('0.00')
+        total_fees = paid_agg['total_fees'] or Decimal('0.00')
+        total_seller_payouts = paid_agg['total_seller_payouts'] or Decimal('0.00')
+
         paginator = PageNumberPagination()
         paginator.page_size = 25
         page = paginator.paginate_queryset(orders, request)
-
-        total_volume = sum((o.amount for o in orders.filter(payment_status='PAID')), Decimal('0.00'))
-        total_fees = sum((o.platform_fee for o in orders.filter(payment_status='PAID')), Decimal('0.00'))
-        total_seller_payouts = sum((o.seller_amount for o in orders.filter(payment_status='PAID')), Decimal('0.00'))
 
         serializer = OrderSerializer(page if page is not None else orders, many=True)
         return Response({

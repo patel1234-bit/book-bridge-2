@@ -102,7 +102,7 @@
                     <!-- Trust Badge -->
                     <div class="marketplace-badge mb-3">
                         <span class="badge-icon"><i class="bi bi-patch-check-fill"></i></span>
-                        <span>Verified Student Marketplace · 100% Peer-to-Peer</span>
+                        <span>Verified Student Marketplace Â· 100% Peer-to-Peer</span>
                     </div>
 
                     <!-- Marketplace Title -->
@@ -117,7 +117,7 @@
                     <!-- Campus Trust Pills -->
                     <div class="marketplace-trust-pills mb-4">
                         <span class="trust-pill"><i class="bi bi-mortarboard-fill text-success me-1"></i> All GTU Branches</span>
-                        <span class="trust-pill"><i class="bi bi-tags-fill text-primary me-1"></i> Save 50%–80%</span>
+                        <span class="trust-pill"><i class="bi bi-tags-fill text-primary me-1"></i> Save 50%â€“80%</span>
                         <span class="trust-pill"><i class="bi bi-geo-alt-fill text-danger me-1"></i> Direct Campus Handover</span>
                     </div>
 
@@ -141,17 +141,17 @@
                         <div class="textbook-showcase">
                             <!-- Book 1 (Physics) -->
                             <div class="showcase-book showcase-book-1">
-                                <img src="browse_images/books/book1.jpg" alt="Applied Physics GTU Textbook" loading="lazy">
+                                <img src="browse_images/books/book3.jpg" alt="Applied Physics GTU Textbook" loading="lazy">
                                 <span class="showcase-book-tag">Sem 1-2</span>
                             </div>
                             <!-- Book 2 (Programming) -->
                             <div class="showcase-book showcase-book-2">
-                                <img src="browse_images/books/book4.jpg" alt="Computer Programming GTU Textbook" loading="lazy">
+                                <img src="browse_images/books/book1.jpg" alt="Computer Programming GTU Textbook" loading="lazy">
                                 <span class="showcase-book-tag">Computer Sci</span>
                             </div>
                             <!-- Book 3 (Chemistry) -->
                             <div class="showcase-book showcase-book-3">
-                                <img src="browse_images/books/book2.jpg" alt="Applied Chemistry GTU Textbook" loading="lazy">
+                                <img src="browse_images/books/book4.jpg" alt="Applied Chemistry GTU Textbook" loading="lazy">
                                 <span class="showcase-book-tag">Sem 1</span>
                             </div>
                         </div>
@@ -247,11 +247,11 @@
                     <div class="d-flex align-items-center gap-2 flex-wrap" id="browseQuickChips">
                         <span class="small fw-bold text-muted me-1"><i class="bi bi-tags-fill me-1"></i> Quick Filters:</span>
                         <button type="button" class="browse-chip active" data-dept="">All</button>
-                        <button type="button" class="browse-chip" data-dept="Computer Engineering">💻 Computer Sci</button>
-                        <button type="button" class="browse-chip" data-dept="Information Technology">🌐 IT</button>
-                        <button type="button" class="browse-chip" data-dept="Mechanical Engineering">⚙️ Mechanical</button>
-                        <button type="button" class="browse-chip" data-dept="Electrical Engineering">⚡ Electrical</button>
-                        <button type="button" class="browse-chip" data-dept="Civil Engineering">🏗️ Civil</button>
+                        <button type="button" class="browse-chip" data-dept="Computer Engineering">ðŸ’» Computer Sci</button>
+                        <button type="button" class="browse-chip" data-dept="Information Technology">ðŸŒ IT</button>
+                        <button type="button" class="browse-chip" data-dept="Mechanical Engineering">âš™ï¸ Mechanical</button>
+                        <button type="button" class="browse-chip" data-dept="Electrical Engineering">âš¡ Electrical</button>
+                        <button type="button" class="browse-chip" data-dept="Civil Engineering">ðŸ—ï¸ Civil</button>
                     </div>
                 </div>
             </div> <!-- row -->
@@ -365,6 +365,7 @@
                     <option>Civil Engineering</option>
                     <option>Mechanical Engineering</option>
                     <option>Electrical Engineering</option>
+                    <option>IC</option>
                     <option>ICT</option>
                     <option>Printing Technology</option>
                     <option>Textile Manufacturing Technology</option>
@@ -434,7 +435,7 @@
 
                     <span id="priceValue">
 
-                        ₹1200
+                        â‚¹1200
 
                     </span>
 
@@ -503,7 +504,7 @@
 
                         <div class="col-md-4 text-center">
 
-                            <img id="modalBookImage" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 420' width='300' height='420'%3E%3Crect width='300' height='420' rx='12' fill='%231e3a8a'/%3E%3Ctext x='150' y='210' font-size='48' fill='%23fff' text-anchor='middle'%3E📚%3C/text%3E%3C/svg%3E" alt="Book Image" class="img-fluid rounded shadow" onerror="this.onerror=null; this.src=window.DEFAULT_BOOK_COVER || 'browse_images/books/book1.jpg';">
+                            <img id="modalBookImage" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 420' width='300' height='420'%3E%3Crect width='300' height='420' rx='12' fill='%231e3a8a'/%3E%3Ctext x='150' y='210' font-size='48' fill='%23fff' text-anchor='middle'%3EðŸ“š%3C/text%3E%3C/svg%3E" alt="Book Image" class="img-fluid rounded shadow" onerror="this.onerror=null; this.src=window.DEFAULT_BOOK_COVER || 'browse_images/books/book1.jpg';">
 
                         </div>
 
@@ -707,14 +708,15 @@
                                 <label for="uploadType" class="form-label fw-semibold">Offer Type <span
                                         class="text-danger">*</span></label>
                                 <select id="uploadType" class="form-select" required>
-                                    <option value="Sell">Sell / Exchange Offer</option>
+                                    <option value="Sell">Sell Book</option>
+                                    <option value="Exchange">Exchange (Swap)</option>
                                     <option value="Donate">Donate (Free)</option>
                                 </select>
                             </div>
 
                             <!-- Original MRP -->
                             <div class="col-md-4" id="mrpContainer">
-                                <label for="uploadOriginalPrice" class="form-label fw-semibold">Original MRP (₹) <span
+                                <label for="uploadOriginalPrice" class="form-label fw-semibold">Original MRP (â‚¹) <span
                                         class="text-danger">*</span></label>
                                 <input type="number" id="uploadOriginalPrice" class="form-control"
                                     placeholder="e.g. 500" min="10" value="500">
@@ -744,7 +746,7 @@
                                             of MRP)</small>
                                     </div>
                                     <div class="text-end">
-                                        <span class="fs-3 fw-bold text-success" id="calculatedPrice">₹250</span>
+                                        <span class="fs-3 fw-bold text-success" id="calculatedPrice">â‚¹250</span>
                                         <input type="hidden" id="finalPrice" value="250">
                                     </div>
                                 </div>
@@ -755,7 +757,7 @@
                                 <label for="uploadImageFile" class="form-label fw-semibold">Book Cover Photo <small class="text-muted fw-normal">(Optional)</small></label>
                                 <input type="file" id="uploadImageFile" class="form-control" accept="image/*">
                                 <div id="imagePreviewContainer" class="mt-3 text-center d-none">
-                                    <img id="imagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23f1f5f9'/%3E%3Ctext x='50' y='55' font-size='20' text-anchor='middle' fill='%2394a3b8'%3E📚%3C/text%3E%3C/svg%3E" alt="Book Preview" class="img-thumbnail"
+                                    <img id="imagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23f1f5f9'/%3E%3Ctext x='50' y='55' font-size='20' text-anchor='middle' fill='%2394a3b8'%3EðŸ“š%3C/text%3E%3C/svg%3E" alt="Book Preview" class="img-thumbnail"
                                         style="max-height: 180px; object-fit: contain;">
                                 </div>
                             </div>
@@ -870,7 +872,7 @@
 
                             <!-- Price -->
                             <div class="col-md-4">
-                                <label for="editPrice" class="form-label fw-semibold">Price (₹)</label>
+                                <label for="editPrice" class="form-label fw-semibold">Price (â‚¹)</label>
                                 <input type="number" id="editPrice" class="form-control" min="0" required>
                             </div>
 
@@ -881,7 +883,7 @@
                                 <input type="file" id="editImageFile" class="form-control" accept="image/*">
                                 <small class="text-muted d-block mt-1">Leave empty to keep current cover photo.</small>
                                 <div id="editImagePreviewContainer" class="mt-2 text-center">
-                                    <img id="editImagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23f1f5f9'/%3E%3Ctext x='50' y='55' font-size='20' text-anchor='middle' fill='%2394a3b8'%3E📚%3C/text%3E%3C/svg%3E" alt="Current Cover" class="img-thumbnail"
+                                    <img id="editImagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23f1f5f9'/%3E%3Ctext x='50' y='55' font-size='20' text-anchor='middle' fill='%2394a3b8'%3EðŸ“š%3C/text%3E%3C/svg%3E" alt="Current Cover" class="img-thumbnail"
                                         style="max-height: 180px; object-fit: contain;">
                                 </div>
                             </div>
@@ -986,8 +988,8 @@
             </div>
 
             <div class="footer-bottom">
-                <span>© 2026 BookBridge — India's Student Book Sharing Platform. All rights reserved.</span>
-                <span>Built with ❤️ by RCTI Students</span>
+                <span>Â© 2026 BookBridge â€” India's Student Book Sharing Platform. All rights reserved.</span>
+                <span>Built with â¤ï¸ by RCTI Students</span>
             </div>
         </div>
     </footer>
@@ -1004,33 +1006,33 @@
     <script src="browse_js/browse-books-data.js"></script>
 
     <!-- Render Books -->
-    <script src="browse_js/browse-books-render.js"></script>
+    <script src="browse_js/browse-books-render.js?v=2.4"></script>
 
     <!-- Search Function -->
     <script src="browse_js/browse-books-search.js"></script>
 
     <!-- Filter Function -->
-    <script src="browse_js/browse-books-filter.js"></script>
+    <script src="browse_js/browse-books-filter.js?v=2.4"></script>
 
     <!-- Sort Function -->
     <script src="browse_js/browse-books-sort.js"></script>
 
     <!-- Live Stats Counter Logic -->
-    <script src="js/live-stats.js"></script>
+    <script src="js/live-stats.js?v=2.4"></script>
 
     <!-- Upload & Exchange Offer Logic -->
-    <script src="browse_js/browse-books-upload.js"></script>
+    <script src="browse_js/browse-books-upload.js?v=2.4"></script>
 
     <!-- Admin Management Logic -->
-    <script src="browse_js/browse-books-admin.js"></script>
+    <script src="browse_js/browse-books-admin.js?v=2.4"></script>
 
     <!-- Main Core Scripts -->
-    <script src="js/database.js"></script>
-    <script src="js/api.js"></script>
-    <script src="js/chat.js"></script>
+    <script src="js/database.js?v=2.4"></script>
+    <script src="js/api.js?v=2.4"></script>
+    <script src="js/chat.js?v=2.4"></script>
 
     <!-- Main JavaScript -->
-    <script src="browse_js/browse-books.js?v=2.3"></script>
+    <script src="browse_js/browse-books.js?v=2.4"></script>
 
 </body>
 

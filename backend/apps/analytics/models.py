@@ -44,14 +44,23 @@ class ActivityLog(models.Model):
 def log_activity(request=None, user=None, action='UNKNOWN', title='', details=None):
     """Utility function to safely create activity audit records without breaking main request flow."""
     try:
+        from django.core.validators import validate_ipv46_address
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
         ip = None
         ua = None
         if request:
-            x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-            if x_forwarded_for:
-                ip = x_forwarded_for.split(',')[0].strip()
-            else:
-                ip = request.META.get('REMOTE_ADDR')
+            raw_ip = request.META.get('REMOTE_ADDR')
+            if not raw_ip:
+                x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+                if x_forwarded_for:
+                    raw_ip = x_forwarded_for.split(',')[0].strip()
+            if raw_ip:
+                try:
+                    validate_ipv46_address(raw_ip)
+                    ip = raw_ip
+                except DjangoValidationError:
+                    ip = None
             ua = request.META.get('HTTP_USER_AGENT')
             if not user and hasattr(request, 'user') and request.user.is_authenticated:
                 user = request.user
@@ -64,7 +73,7 @@ def log_activity(request=None, user=None, action='UNKNOWN', title='', details=No
             user_email=user_email,
             user_name=user_name,
             action=action,
-            title=title,
+            title=title[:255],
             details=details or {},
             ip_address=ip,
             user_agent=ua

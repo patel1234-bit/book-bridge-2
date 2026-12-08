@@ -131,20 +131,20 @@ function renderBooks(bookList = books) {
                         <div class="d-flex gap-2 align-items-center mt-2 flex-wrap">
                             <button
                                 class="view-btn flex-grow-1"
-                                data-id="${book.id}">
+                                data-id="${escapeHTML(String(book.id))}">
                                 <i class="bi bi-info-circle me-1"></i> View Details
                             </button>
                             <button
                                 class="btn btn-success btn-sm chat-card-btn px-2 fw-semibold"
-                                data-id="${book.id}"
+                                data-id="${escapeHTML(String(book.id))}"
                                 title="${escapeHTML(actionTitle)}">
                                 <i class="bi bi-chat-dots-fill me-1"></i> ${escapeHTML(actionLabel)}
                             </button>
                             ${(typeof isAdminMode !== "undefined" && isAdminMode) ? `
-                                <button class="btn btn-sm btn-warning text-dark admin-edit-btn px-2" data-id="${book.id}" title="Edit Book & Replace Photo">
+                                <button class="btn btn-sm btn-warning text-dark admin-edit-btn px-2" data-id="${escapeHTML(String(book.id))}" title="Edit Book & Replace Photo">
                                     <i class="bi bi-pencil-square me-1"></i> Edit Photo
                                 </button>
-                                <button class="btn btn-sm btn-outline-danger admin-delete-btn px-2" data-id="${book.id}" title="Delete Book">
+                                <button class="btn btn-sm btn-outline-danger admin-delete-btn px-2" data-id="${escapeHTML(String(book.id))}" title="Delete Book">
                                     <i class="bi bi-trash"></i>
                                 </button>
                             ` : ''}

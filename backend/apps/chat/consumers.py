@@ -119,33 +119,34 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def _is_user_authorized_for_room(self, user, room_name):
         """
         Verify if the authenticated user has permission to join this chat room.
-        Admins have platform-wide moderation access.
+        Strict token-exact participant check for 1-on-1 rooms; admins only when explicitly staff/superadmin.
         """
         if user.is_superuser or user.is_staff:
             return True
 
         user_role = getattr(user, 'role', '').upper()
-        if user_role in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN'):
+        if user_role in ('SUPER_ADMIN', 'ADMIN'):
             return True
 
-        # Room naming patterns: e.g. room_<id1>_<id2>, dept_<name>, general, campus
+        # Room naming patterns: e.g. room_<id1>_<id2>, dm_<id1>_<id2>, dept_<code_>
         clean_user_id = str(user.id).replace('-', '').lower()
-        clean_room = room_name.replace('-', '').lower()
+        clean_room = room_name.strip().lower()
+        tokens = [t.replace('-', '') for t in clean_room.split('_') if t]
 
-        # If room name specifically targets user IDs, check if user is a participant
-        if clean_user_id in clean_room:
-            return True
+        # Direct 1-on-1 participant rooms: require exact participant ID token match
+        if clean_room.startswith(('room_', 'dm_', 'chat_', 'user_')):
+            return clean_user_id in tokens
 
-        # If general / department / campus discussion room
+        # Public campus channels
         if clean_room in ('general', 'campus', 'global', 'support', 'marketplace'):
             return True
 
-        # Check department match if room is department-scoped
+        # Check department match if room is explicitly department-scoped
         user_dept = getattr(user, 'department', None)
-        if user_dept:
+        if user_dept and clean_room.startswith('dept_'):
             dept_code = getattr(user_dept, 'code', '').lower()
-            if dept_code and (dept_code in clean_room or f"dept_{dept_code}" in clean_room):
+            if dept_code and clean_room == f"dept_{dept_code}":
                 return True
 
-        # Authenticated student/faculty default access to peer exchange rooms
-        return True
+        # Deny unauthorized room access by default
+        return False

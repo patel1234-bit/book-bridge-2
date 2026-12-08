@@ -36,9 +36,13 @@ class DonationClaimSerializer(serializers.ModelSerializer):
             if book.status != 'Available':
                 raise serializers.ValidationError({'book': 'This book is no longer available for donation.'})
 
-            if user and DonationClaim.objects.filter(book=book, claimer=user, status='pending').exists():
-                raise serializers.ValidationError('You already have an active pending claim for this book.')
+            if user and DonationClaim.objects.filter(book=book, claimer=user, status__in=('pending', 'approved')).exists():
+                raise serializers.ValidationError('You already have an active donation claim for this book.')
         else:
+            # Prevent mutating book FK on an existing donation claim
+            if 'book' in attrs and attrs['book'] != self.instance.book:
+                raise serializers.ValidationError({'book': 'Donated book cannot be changed after submitting a claim.'})
+
             # Updating claim status
             new_status = attrs.get('status')
             if new_status and new_status != self.instance.status:
@@ -48,13 +52,13 @@ class DonationClaimSerializer(serializers.ModelSerializer):
                 is_claimer = user and self.instance.claimer == user
 
                 valid_transitions = {
-                    'pending': ['approved', 'rejected'],
+                    'pending': ['approved', 'rejected'] + (['completed'] if is_admin else []),
                     'approved': ['completed', 'rejected'],
                     'rejected': [],
                     'completed': [],
                 }
 
-                if not is_admin and new_status not in valid_transitions.get(current_status, []):
+                if new_status not in valid_transitions.get(current_status, []):
                     raise serializers.ValidationError(
                         f"Cannot transition donation status from '{current_status}' to '{new_status}'."
                     )
@@ -64,5 +68,8 @@ class DonationClaimSerializer(serializers.ModelSerializer):
 
                 if new_status == 'completed' and not (is_book_owner or is_claimer or is_admin):
                     raise serializers.ValidationError("Only the donor, recipient, or an administrator can mark the donation as completed.")
+
+                if new_status == 'approved' and self.instance.book.status != 'Available':
+                    raise serializers.ValidationError("This donated book has already been approved or claimed by another student.")
 
         return attrs

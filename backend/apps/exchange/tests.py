@@ -102,3 +102,33 @@ class ExchangeAPITests(TestCase):
         # Verify books status updated
         self.target_book.refresh_from_db()
         self.assertEqual(self.target_book.status, 'Exchanged')
+
+    def test_exchange_accept_reserves_book_and_auto_rejects_competitors(self):
+        competitor = User.objects.create_user(
+            email='competitor@rcti.ac.in',
+            password='Password123!',
+            full_name='Competitor User',
+            role='STUDENT',
+        )
+        p1 = ExchangeProposal.objects.create(
+            proposer=self.proposer,
+            target_book=self.target_book,
+            offered_book=self.proposer_book,
+            status='pending',
+        )
+        p2 = ExchangeProposal.objects.create(
+            proposer=competitor,
+            target_book=self.target_book,
+            offered_book_title='Signals & Systems',
+            status='pending',
+        )
+
+        self.client.force_authenticate(user=self.seller)
+        res = self.client.patch(f'/api/exchanges/{p1.id}/', {'status': 'accepted'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        self.target_book.refresh_from_db()
+        p2.refresh_from_db()
+        self.assertEqual(self.target_book.status, 'Reserved')
+        self.assertEqual(p2.status, 'rejected')
+

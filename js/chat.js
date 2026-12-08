@@ -112,6 +112,8 @@
           </div>
         </div>
         <div class="bb-chat-header-actions">
+          <button id="bbReportUserBtn" class="bb-chat-icon-btn" title="Report User" style="display: none; font-size: 13px;">🚩</button>
+          <button id="bbBlockUserBtn" class="bb-chat-icon-btn" title="Block User" style="display: none; font-size: 13px;">🚫</button>
           <button id="bbChatCloseBtn" class="bb-chat-icon-btn" title="Close Chat">
             ✕
           </button>
@@ -207,25 +209,19 @@
     // Custom deal submit
     document.getElementById('bbDealCustomSubmit').addEventListener('click', handleDealCustomSubmit);
 
-    // Real-time typing debounce
+    // Real-time typing debounce over Channels room WebSocket
     let typingDebounce = null;
     const chatInput = document.getElementById('bbChatInput');
     chatInput?.addEventListener('input', () => {
-      if (window.__bbChatSocket && activePartner && activePartner.conversationId) {
+      if (window.__bbRoomWs && window.__bbRoomWs.readyState === WebSocket.OPEN) {
         try {
-          window.__bbChatSocket.emit('typing', {
-            conversationId: activePartner.conversationId,
-            isTyping: true
-          });
+          window.__bbRoomWs.send(JSON.stringify({ type: 'typing', isTyping: true }));
         } catch (e) {}
         clearTimeout(typingDebounce);
         typingDebounce = setTimeout(() => {
-          if (window.__bbChatSocket && activePartner && activePartner.conversationId) {
+          if (window.__bbRoomWs && window.__bbRoomWs.readyState === WebSocket.OPEN) {
             try {
-              window.__bbChatSocket.emit('typing', {
-                conversationId: activePartner.conversationId,
-                isTyping: false
-              });
+              window.__bbRoomWs.send(JSON.stringify({ type: 'typing', isTyping: false }));
             } catch (e) {}
           }
         }, 1200);
@@ -289,13 +285,20 @@
       raw = [];
     }
     const myEmail = String(me.email || '').toLowerCase();
-    return (Array.isArray(raw) ? raw : []).map(m => ({
-      ...m,
-      timestamp: m.timestamp || m.createdAt,
-      read: m.read !== undefined ? m.read : Boolean(m.isRead),
-      receiverEmail: m.receiverEmail || (String(m.senderEmail || '').toLowerCase() === myEmail ? activePartner.email : me.email),
-      bookTitle: m.bookTitle || ''
-    }));
+    return (Array.isArray(raw) ? raw : []).map(m => {
+      const sEmail = m.senderEmail || m.sender_email || '';
+      const rEmail = m.receiverEmail || m.receiver_email || (String(sEmail).toLowerCase() === myEmail ? activePartner.email : me.email);
+      return {
+        ...m,
+        senderEmail: sEmail,
+        senderName: m.senderName || m.sender_name || '',
+        receiverEmail: rEmail,
+        receiverName: m.receiverName || m.receiver_name || '',
+        timestamp: m.timestamp || m.createdAt,
+        read: m.read !== undefined ? m.read : Boolean(m.isRead),
+        bookTitle: m.bookTitle || m.book_title || ''
+      };
+    });
   }
 
   // Conversation list from the server -> the shape the inbox renderer expects
@@ -360,8 +363,11 @@
       const conv = await window.BookAPI.getOrCreateConversation(recipientId, activePartner.email, bookId);
       if (conv && conv.id) {
         activePartner.conversationId = conv.id;
-        if (window.__bbChatSocket && window.__bbChatSocket.connected) {
-          try { window.__bbChatSocket.emit('joinConversation', conv.id); } catch (e) {}
+        if (conv.otherUser && conv.otherUser.email && !activePartner.email) {
+          activePartner.email = conv.otherUser.email;
+        }
+        if (conv.roomName) {
+          _connectRoomWebSocket(conv.roomName);
         }
         return conv.id;
       }
@@ -369,6 +375,35 @@
       console.warn('[Chat] Could not open server conversation:', err.message || err);
     }
     return null;
+  }
+
+  function _connectRoomWebSocket(roomName) {
+    try {
+      const token = localStorage.getItem('bb_access_token');
+      if (!token || !roomName) return;
+      if (window.__bbRoomWs && window.__bbRoomWs.__roomName === roomName && window.__bbRoomWs.readyState === WebSocket.OPEN) return;
+      if (window.__bbRoomWs) {
+        try { window.__bbRoomWs.close(); } catch (e) {}
+      }
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/chat/${encodeURIComponent(roomName)}/?token=${encodeURIComponent(token)}`);
+      ws.__roomName = roomName;
+      window.__bbRoomWs = ws;
+      ws.onmessage = (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          if (data.event_type === 'message') {
+            loadMessagesStream();
+            updateUnreadBadge();
+          } else if (data.event_type === 'typing' && activePartner) {
+            const me = getCurrentUser();
+            if (me && String(data.sender_id) === String(me.id)) return;
+            const typingEl = document.getElementById('bbTypingIndicator');
+            if (typingEl) typingEl.classList.toggle('active', Boolean(data.isTyping));
+          }
+        } catch (e) {}
+      };
+    } catch (e) {}
   }
 
   // Stub functions for backwards compatibility
@@ -406,13 +441,16 @@
 
   // Switch to Inbox View
   function showInboxView() {
-    if (window.__bbChatSocket && activePartner && activePartner.conversationId) {
-      try { window.__bbChatSocket.emit('leaveConversation', activePartner.conversationId); } catch (e) {}
+    if (window.__bbRoomWs) {
+      try { window.__bbRoomWs.close(); } catch (e) {}
+      window.__bbRoomWs = null;
     }
     activePartner = null;
     activeDeal = null;
 
     const backBtn = document.getElementById('bbChatBackBtn');
+    const reportBtn = document.getElementById('bbReportUserBtn');
+    const blockBtn = document.getElementById('bbBlockUserBtn');
     const dealBanner = document.getElementById('bbDealBanner');
     const convoView = document.getElementById('bbConvoView');
     const inboxView = document.getElementById('bbInboxView');
@@ -421,6 +459,8 @@
     const avatar = document.getElementById('bbChatAvatar');
 
     if (backBtn) backBtn.style.display = 'none';
+    if (reportBtn) reportBtn.style.display = 'none';
+    if (blockBtn) blockBtn.style.display = 'none';
     if (dealBanner) dealBanner.style.display = 'none';
     if (convoView) convoView.style.display = 'none';
     if (inboxView) inboxView.style.display = 'flex';
@@ -554,21 +594,30 @@
       return;
     }
 
-    let receiverEmail = options.receiverEmail;
+    let receiverEmail = options.receiverEmail || '';
     let receiverName = options.receiverName || 'Student';
+    let receiverId = options.receiverId;
 
-    // If receiverEmail is missing or matches current user (e.g. testing fallback catalog books), choose alternate demo student
-    if (!receiverEmail || (currentUser && receiverEmail.toLowerCase() === String(currentUser.email || '').toLowerCase())) {
+    const isSelfId = receiverId && currentUser.id && String(receiverId) === String(currentUser.id);
+    const isSelfEmail = receiverEmail && currentUser.email && receiverEmail.toLowerCase() === String(currentUser.email).toLowerCase();
+    if (isSelfId || isSelfEmail) {
+      if (typeof showToast === 'function') {
+        showToast('This is your own book listing.', 'info');
+      }
+      return;
+    }
+
+    if (!receiverEmail && !receiverId && !isServerMode()) {
       receiverEmail = (currentUser && String(currentUser.email || '').toLowerCase() === 'student@rcti.ac.in')
         ? 'keval.ce@rcti.ac.in'
         : 'student@rcti.ac.in';
-      if (!options.receiverName || receiverName === 'Student' || (currentUser && receiverName === currentUser.name)) {
+      if (!options.receiverName || receiverName === 'Student') {
         receiverName = receiverEmail === 'keval.ce@rcti.ac.in' ? 'Keval Prajapati (CE)' : 'Demo Student (IT)';
       }
     }
 
     activePartner = {
-      id: options.receiverId || undefined,
+      id: receiverId || undefined,
       email: receiverEmail,
       name: receiverName,
       phone: '',
@@ -627,6 +676,10 @@
     const avatar = document.getElementById('bbChatAvatar');
 
     if (backBtn) backBtn.style.display = 'flex';
+    const reportBtn = document.getElementById('bbReportUserBtn');
+    const blockBtn = document.getElementById('bbBlockUserBtn');
+    if (reportBtn) reportBtn.style.display = 'inline-flex';
+    if (blockBtn) blockBtn.style.display = 'inline-flex';
     if (inboxView) inboxView.style.display = 'none';
     if (convoView) convoView.style.display = 'flex';
 
@@ -634,12 +687,8 @@
     if (userStatus) userStatus.textContent = activePartner.branch || 'Student';
     if (avatar) avatar.textContent = getInitials(activePartner.name);
 
-    // Join conversation room in Socket.IO for real-time delivery
-    ensureActiveConversation().then((cid) => {
-      if (cid && window.__bbChatSocket) {
-        try { window.__bbChatSocket.emit('joinConversation', cid); } catch (e) {}
-      }
-    });
+    // Connect to Django Channels conversation room for real-time delivery
+    ensureActiveConversation();
 
     // Render Deal Context Banner
     renderDealBanner();
@@ -881,7 +930,7 @@
         <div style="text-align: center; padding: 24px 10px; color: #64748B; font-size: 13px;">
           <div style="font-size: 28px; margin-bottom: 6px;">🤝</div>
           <strong>Start your conversation</strong>
-          <p style="font-size: 12px; margin-top: 4px;">Send a message or click a suggestion below to discuss ${activeDeal?.bookTitle ? '"' + activeDeal.bookTitle + '"' : 'books'}.</p>
+          <p style="font-size: 12px; margin-top: 4px;">Send a message or click a suggestion below to discuss ${activeDeal?.bookTitle ? '"' + escapeHTML(activeDeal.bookTitle) + '"' : 'books'}.</p>
         </div>
       `;
       return;
@@ -974,7 +1023,7 @@
       const convId = await ensureActiveConversation();
       if (convId) {
         try {
-          await window.BookAPI.sendConversationMessage(convId, text);
+          await window.BookAPI.sendConversationMessage(convId, text, activeDeal?.bookTitle || '');
           sentViaServer = true;
         } catch (err) {
           if (typeof showToast === 'function') showToast((err && err.message) || 'Message could not be sent', 'danger');
@@ -1014,17 +1063,14 @@
     triggerSimulatedStudentReply(text);
   }
 
-  // Realistic Simulation: If receiver is a demo student, simulate reply after delay
+  // Realistic Simulation: ONLY runs in offline/demo mode (never in live Django server mode)
   function triggerSimulatedStudentReply(triggerText) {
+    if (isServerMode()) return;
     const partnerEmail = String(activePartner?.email || '').toLowerCase();
     const currentUser = getCurrentUser();
     const myEmail = String(currentUser?.email || '').toLowerCase();
     const isSelf = partnerEmail === myEmail;
     if (isSelf) return;
-
-    const isDemoPartner = partnerEmail === 'student@rcti.ac.in' || partnerEmail === 'keval.ce@rcti.ac.in' || partnerEmail.includes('student');
-    // If not a demo partner and in server mode, real users reply for themselves
-    if (isServerMode() && !isDemoPartner) return;
 
     if (simulatedTypingTimeout) clearTimeout(simulatedTypingTimeout);
 
@@ -1147,78 +1193,40 @@
     else renderInboxList();
   }, 5000);
 
-  // Real-time delivery: connect to the server's Socket.IO and reuse the existing refresh event.
-  // Polling above stays as the fallback if the socket is unavailable.
+  // Real-time delivery via native Django Channels WebSockets (/ws/notifications/ + /ws/chat/<room>/).
+  // Polling above stays as the automatic fallback if WS is closed or unavailable.
   function initRealtimeSocket() {
     try {
       const token = localStorage.getItem('bb_access_token');
-      // If already connected with proper token, no need to reconnect
-      if (window.__bbChatSocket && window.__bbChatSocket.connected) {
-        if (token && !window.__bbChatSocket.__authed) {
-          try { window.__bbChatSocket.disconnect(); } catch (e) {}
-        } else {
-          return;
-        }
-      }
+      if (!token) return;
+      if (window.__bbNotifWs && window.__bbNotifWs.readyState === WebSocket.OPEN) return;
 
-      const connect = () => {
-        if (typeof window.io !== 'function') return;
-        if (window.__bbChatSocket) {
-          try { window.__bbChatSocket.disconnect(); } catch (e) {}
-        }
-        const auth = token ? { token } : {};
-        const sock = window.io({ auth, transports: ['websocket', 'polling'] });
-        sock.__authed = Boolean(token);
-        window.__bbChatSocket = sock;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws/notifications/?token=${encodeURIComponent(token)}`;
+      const ws = new WebSocket(wsUrl);
+      window.__bbNotifWs = ws;
 
-        sock.on('connect', () => {
-          if (activePartner && activePartner.conversationId && sock.__authed) {
-            sock.emit('joinConversation', activePartner.conversationId);
+      ws.onmessage = (evt) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          const notif = payload?.notification || payload;
+          if (!notif) return;
+          if (notif.notification_type === 'MESSAGE') {
+            playBeep('receive');
+            window.dispatchEvent(new CustomEvent('bookbridge:new-message', { detail: notif }));
+            updateUnreadBadge();
+            if (activePartner) loadMessagesStream();
+            else if (typeof showToast === 'function') showToast(`${notif.title}: ${notif.message || ''}`, 'info');
+          } else {
+            window.dispatchEvent(new CustomEvent('bookbridge:new-notification', { detail: notif }));
           }
-          window.dispatchEvent(new CustomEvent('bookbridge:socket-ready', { detail: { socket: sock } }));
-        });
-
-        const onIncoming = (msg) => {
-          playBeep('receive');
-          window.dispatchEvent(new CustomEvent('bookbridge:new-message', { detail: msg }));
-          updateUnreadBadge();
-          if (activePartner && (String(activePartner.conversationId) === String(msg?.conversationId) || String(activePartner.email).toLowerCase() === String(msg?.senderEmail).toLowerCase())) {
-            loadMessagesStream();
-          } else if (msg && msg.senderName && typeof showToast === 'function') {
-            showToast(`New message from ${msg.senderName}: ${msg.text || ''}`, 'info');
-          }
-        };
-
-        sock.on('chatNotification', (data) => onIncoming(data?.message || data));
-        sock.on('newMessage', onIncoming);
-
-        // Real-time typing indicators from partner
-        sock.on('userTyping', (data) => {
-          if (!data || !activePartner) return;
-          if (String(activePartner.conversationId) === String(data.conversationId)) {
-            const typingEl = document.getElementById('bbTypingIndicator');
-            if (!typingEl) return;
-            const textEl = typingEl.querySelector('span');
-            if (data.isTyping) {
-              if (textEl) textEl.textContent = `${data.userName || 'Student'} is typing`;
-              typingEl.classList.add('active');
-            } else {
-              typingEl.classList.remove('active');
-            }
-          }
-        });
-
-        window.dispatchEvent(new CustomEvent('bookbridge:socket-ready', { detail: { socket: sock } }));
+        } catch (err) {}
       };
 
-      if (typeof window.io === 'function') return connect();
-      const s = document.createElement('script');
-      s.src = '/socket.io/socket.io.js';
-      s.async = true;
-      s.onload = connect;
-      s.onerror = () => {}; // static hosting without a socket server: polling keeps working
-      document.head.appendChild(s);
-    } catch (e) { /* non-fatal */ }
+      ws.onclose = () => {
+        window.__bbNotifWs = null;
+      };
+    } catch (e) { /* non-fatal; polling continues */ }
   }
 
   window.initChatSocket = initRealtimeSocket;

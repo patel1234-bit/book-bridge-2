@@ -1,7 +1,9 @@
 import csv
 import io
 import time
+import uuid
 from datetime import datetime, timedelta
+from django.conf import settings
 from django.db import connection
 from django.db.models import Count, Q
 from django.http import HttpResponse
@@ -124,8 +126,8 @@ class AdminSystemHealthView(APIView):
             },
             'engine': {
                 'version': '2.0.0',
-                'service': 'BookBridgee Core Engine',
-                'environment': 'Production' if not getattr(request, 'DEBUG', False) else 'Development',
+                'service': 'BookBridge Core Engine',
+                'environment': 'Development' if getattr(settings, 'DEBUG', False) else 'Production',
             },
             'counts': {
                 'users': User.objects.count(),
@@ -154,7 +156,11 @@ class AdminBroadcastNotificationView(APIView):
         if (target == 'role' or target_role) and target_value and target_value.upper() != 'ALL':
             recipients = recipients.filter(role__iexact=target_value)
         elif target == 'college' and target_value:
-            recipients = recipients.filter(Q(college__id=target_value) | Q(college__code__iexact=target_value))
+            try:
+                parsed_uuid = uuid.UUID(str(target_value))
+                recipients = recipients.filter(Q(college__id=parsed_uuid) | Q(college__code__iexact=target_value))
+            except ValueError:
+                recipients = recipients.filter(college__code__iexact=target_value)
 
         recipient_list = list(recipients)
         created_notifications = [
@@ -185,8 +191,17 @@ class AdminBroadcastNotificationView(APIView):
 
 
 class AdminReportExportView(APIView):
-    """Secure CSV export for admin data reporting with strict field sanitization."""
+    """Secure CSV export for admin data reporting with strict formula-injection sanitization."""
     permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
+
+    @staticmethod
+    def _safe_cell(val):
+        if val is None:
+            return ''
+        s = str(val)
+        if s and s[0] in ('=', '+', '-', '@', '\t', '\r'):
+            return "'" + s
+        return s
 
     def get(self, request):
         report_type = request.query_params.get('type', 'users').lower()
@@ -194,12 +209,13 @@ class AdminReportExportView(APIView):
 
         output = io.StringIO()
         writer = csv.writer(output)
+        safe = self._safe_cell
 
         if report_type == 'users':
             writer.writerow(['ID', 'Full Name', 'Email', 'Role', 'College', 'Department', 'Enrollment', 'Semester', 'Active', 'Verified', 'Date Joined', 'Last Login'])
             users = User.objects.select_related('college', 'department').all().order_by('-date_joined')
             for u in users:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     str(u.id),
                     u.full_name,
                     u.email,
@@ -212,14 +228,14 @@ class AdminReportExportView(APIView):
                     'Yes' if u.is_college_verified else 'No',
                     u.date_joined.strftime('%Y-%m-%d %H:%M:%S') if u.date_joined else '',
                     u.last_login.strftime('%Y-%m-%d %H:%M:%S') if u.last_login else '',
-                ])
+                )])
             filename = f"bookbridge_users_{now_str}.csv"
 
         elif report_type == 'books':
             writer.writerow(['ID', 'Title', 'Author', 'ISBN', 'GTU Code', 'Branch', 'Semester', 'Mode', 'Price', 'Condition', 'Status', 'Views', 'Seller Name', 'Seller Email', 'Created Date'])
             books = Book.objects.select_related('seller').all().order_by('-created_at')
             for b in books:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     b.id,
                     b.title,
                     b.author,
@@ -235,14 +251,14 @@ class AdminReportExportView(APIView):
                     b.seller.full_name if b.seller else '',
                     b.seller.email if b.seller else '',
                     b.created_at.strftime('%Y-%m-%d %H:%M:%S') if b.created_at else '',
-                ])
+                )])
             filename = f"bookbridge_books_{now_str}.csv"
 
         elif report_type == 'exchanges':
             writer.writerow(['ID', 'Target Book', 'Proposer Name', 'Proposer Email', 'Owner Name', 'Owner Email', 'Offered Book', 'Status', 'Created Date', 'Updated Date'])
             exchanges = ExchangeProposal.objects.select_related('target_book', 'target_book__seller', 'proposer', 'offered_book').all().order_by('-created_at')
             for ex in exchanges:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     str(ex.id),
                     ex.target_book.title if ex.target_book else '',
                     ex.proposer.full_name if ex.proposer else '',
@@ -253,14 +269,14 @@ class AdminReportExportView(APIView):
                     ex.status,
                     ex.created_at.strftime('%Y-%m-%d %H:%M:%S') if ex.created_at else '',
                     ex.updated_at.strftime('%Y-%m-%d %H:%M:%S') if ex.updated_at else '',
-                ])
+                )])
             filename = f"bookbridge_exchanges_{now_str}.csv"
 
         elif report_type == 'donations':
             writer.writerow(['ID', 'Book Title', 'Donor Name', 'Donor Email', 'Claimer Name', 'Claimer Email', 'Message', 'Status', 'Created Date', 'Updated Date'])
             claims = DonationClaim.objects.select_related('book', 'book__seller', 'claimer').all().order_by('-created_at')
             for cl in claims:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     cl.id,
                     cl.book.title if cl.book else '',
                     cl.book.seller.full_name if cl.book and cl.book.seller else '',
@@ -271,14 +287,14 @@ class AdminReportExportView(APIView):
                     cl.status,
                     cl.created_at.strftime('%Y-%m-%d %H:%M:%S') if cl.created_at else '',
                     cl.updated_at.strftime('%Y-%m-%d %H:%M:%S') if cl.updated_at else '',
-                ])
+                )])
             filename = f"bookbridge_donations_{now_str}.csv"
 
         elif report_type == 'colleges':
             writer.writerow(['ID', 'College Name', 'Code', 'City', 'State', 'Active', 'Created Date'])
             colleges = College.objects.all().order_by('name')
             for c in colleges:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     str(c.id),
                     c.name,
                     c.code,
@@ -286,14 +302,14 @@ class AdminReportExportView(APIView):
                     c.state,
                     'Yes' if c.is_active else 'No',
                     c.created_at.strftime('%Y-%m-%d %H:%M:%S') if c.created_at else '',
-                ])
+                )])
             filename = f"bookbridge_colleges_{now_str}.csv"
 
         elif report_type == 'logs':
             writer.writerow(['ID', 'Action', 'Title', 'User Name', 'User Email', 'IP Address', 'Timestamp'])
             logs = ActivityLog.objects.all().order_by('-created_at')[:5000]
             for l in logs:
-                writer.writerow([
+                writer.writerow([safe(v) for v in (
                     str(l.id),
                     l.action,
                     l.title,
@@ -301,7 +317,7 @@ class AdminReportExportView(APIView):
                     l.user_email or '',
                     l.ip_address or '',
                     l.created_at.strftime('%Y-%m-%d %H:%M:%S') if l.created_at else '',
-                ])
+                )])
             filename = f"bookbridge_audit_logs_{now_str}.csv"
 
         else:

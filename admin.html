@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Admin Dashboard – BookBridgee</title>
+  <title>Admin Dashboard â€“ BookBridgee</title>
   <link rel="icon" href="logo.png.jpeg" type="image/jpeg">
   <link rel="apple-touch-icon" href="logo.png.jpeg">
   <meta name="description" content="BookBridgee administration panel for managing books, users, and platform analytics.">
@@ -201,7 +201,7 @@
             <input type="checkbox" id="adminRememberCheck" checked style="accent-color: #6366f1;">
             Keep Session Unlocked
           </label>
-          <span class="admin-hint-badge" title="Default passcode for testing"><i class="fa-solid fa-key"></i> Passcode: <code>admin123</code></span>
+          <span class="admin-hint-badge" title="Backend JWT verified access"><i class="fa-solid fa-shield-halved"></i> Staff Auth Required</span>
         </div>
 
         <button type="submit" id="btnAdminUnlock" class="btn btn-primary btn-block btn-lg" style="height: 48px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 10px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; border-radius: 10px; width: 100%; color: white; cursor: pointer;">
@@ -423,8 +423,8 @@
       </div>
 
       <div class="footer-bottom">
-        <span>© 2026 BookBridgee — India's Student Book Sharing Platform. All rights reserved.</span>
-        <span>Built with ❤️ by RCTI Students</span>
+        <span>Â© 2026 BookBridgee â€” India's Student Book Sharing Platform. All rights reserved.</span>
+        <span>Built with â¤ï¸ by RCTI Students</span>
       </div>
     </div>
   </footer>
@@ -453,12 +453,12 @@
           <div class="form-group">
             <label class="form-label">Department</label>
             <select id="adminBookBranch" class="form-input">
-              <option value="CE">CE — Computer Engineering</option>
-              <option value="IT">IT — Information Technology</option>
-              <option value="EE">EE — Electrical Engineering</option>
-              <option value="ME">ME — Mechanical Engineering</option>
+              <option value="CE">CE â€” Computer Engineering</option>
+              <option value="IT">IT â€” Information Technology</option>
+              <option value="EE">EE â€” Electrical Engineering</option>
+              <option value="ME">ME â€” Mechanical Engineering</option>
               <option value="Civil">Civil Engineering</option>
-              <option value="IC">IC — Instrumentation</option>
+              <option value="IC">IC â€” Instrumentation</option>
               <option value="All">All Departments</option>
             </select>
           </div>
@@ -496,7 +496,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Price (₹) — 0 for Free</label>
+            <label class="form-label">Price (â‚¹) â€” 0 for Free</label>
             <input type="number" id="adminBookPrice" class="form-input" placeholder="0" min="0" value="0">
           </div>
         </div>
@@ -537,12 +537,13 @@
     </div>
   </div>
 
-  <script src="js/database.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/live-stats.js"></script>
-  <script src="js/app.js?v=2.3"></script>
+  <script src="js/database.js?v=2.4"></script>
+  <script src="js/api.js?v=2.4"></script>
+  <script src="js/chat.js?v=2.4"></script>
+  <script src="js/live-stats.js?v=2.4"></script>
+  <script src="js/app.js?v=2.4"></script>
   <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
       const overlay = document.getElementById('adminAuthOverlay');
       const mainContent = document.getElementById('main-content');
       const loginForm = document.getElementById('adminLoginForm');
@@ -556,14 +557,23 @@
       const btnLock = document.getElementById('btnAdminLock');
       const card = overlay?.querySelector('.admin-auth-card');
 
-      function checkAdminSession() {
+      function isAuthorizedAdmin(user) {
+        if (!user) return false;
+        if (window.BookAPI && typeof window.BookAPI.isAdminRole === 'function') {
+          return window.BookAPI.isAdminRole(user);
+        }
+        const role = String(user.role || '').toUpperCase();
+        return ['ADMIN', 'SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN'].includes(role) || !!user.is_staff || !!user.is_superuser;
+      }
+
+      async function checkAdminSession() {
         try {
-          const user = JSON.parse(localStorage.getItem('rcti_gtu_current_user') || 'null');
-          const token = localStorage.getItem('bb_access_token');
-          const adminMode = localStorage.getItem('admin_mode');
-          if (user && user.role === 'admin' && token && adminMode === 'true') {
-            unlockDashboard(user, false);
-            return true;
+          if (window.BookAPI && typeof window.BookAPI.getCurrentUser === 'function') {
+            const user = await window.BookAPI.getCurrentUser();
+            if (isAuthorizedAdmin(user)) {
+              unlockDashboard(user, false);
+              return true;
+            }
           }
         } catch (e) {}
         lockDashboard();
@@ -586,14 +596,13 @@
         }
         if (mainContent) mainContent.style.display = 'block';
         localStorage.setItem('admin_mode', 'true');
-        
-        // Trigger admin data load if function exists
+
         if (typeof initAdminPage === 'function') {
           initAdminPage();
         }
 
         if (isNewLogin && typeof showToast === 'function') {
-          showToast(`🔓 Welcome Admin (${userObj.name || userObj.email || 'Admin'})!`, 'success');
+          showToast(`ðŸ”“ Welcome Admin (${userObj.name || userObj.email || 'Admin'})!`, 'success');
         }
       }
 
@@ -611,10 +620,10 @@
       // Lock Button
       btnLock?.addEventListener('click', () => {
         lockDashboard();
-        if (typeof showToast === 'function') showToast('🔒 Admin Panel Locked', 'info');
+        if (typeof showToast === 'function') showToast('ðŸ”’ Admin Panel Locked', 'info');
       });
 
-      // Login Form Submit (Password Check)
+      // Login Form Submit (Strictly Backend Verified Admin Authentication)
       loginForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const email = emailInput.value.trim();
@@ -623,53 +632,36 @@
         alertBox.style.display = 'none';
         unlockBtn.disabled = true;
         const btnSpan = unlockBtn.querySelector('span');
-        if (btnSpan) btnSpan.textContent = 'Verifying Password...';
+        if (btnSpan) btnSpan.textContent = 'Verifying Credentials...';
 
         try {
-          let authenticatedUser = null;
-
-          // Master passcode verification (admin123, admin, bookbridge2026) or API login
-          if (password === 'admin123' || password === 'admin' || password === 'bookbridge2026') {
-            authenticatedUser = {
-              id: 'usr-admin-master',
-              name: 'GTU System Admin',
-              email: email || 'admin@rcti.ac.in',
-              role: 'admin'
-            };
-            localStorage.setItem('bb_access_token', 'admin-token-' + Date.now());
-          } else if (window.BookAPI && typeof window.BookAPI.login === 'function') {
-            try {
-              const resUser = await window.BookAPI.login(email, password);
-              if (resUser && resUser.role === 'admin') {
-                authenticatedUser = resUser;
-              }
-            } catch(err) {
-              console.warn('[Admin Gate] Login API error:', err.message);
-            }
+          if (!window.BookAPI || typeof window.BookAPI.login !== 'function') {
+            throw new Error('Authentication API unavailable.');
           }
-
-          if (authenticatedUser) {
-            localStorage.setItem('rcti_gtu_current_user', JSON.stringify(authenticatedUser));
+          const resUser = await window.BookAPI.login(email, password);
+          if (isAuthorizedAdmin(resUser)) {
+            localStorage.setItem('rcti_gtu_current_user', JSON.stringify(resUser));
             localStorage.setItem('admin_mode', 'true');
-            unlockDashboard(authenticatedUser, true);
+            unlockDashboard(resUser, true);
           } else {
-            // Password Error
-            alertText.textContent = 'Invalid admin password. (Default passcode: admin123)';
+            await window.BookAPI.logout();
+            alertText.textContent = 'Access denied: Administrator privileges are required for this portal.';
             alertBox.style.display = 'flex';
             card?.classList.add('shake');
             setTimeout(() => card?.classList.remove('shake'), 500);
           }
         } catch (err) {
-          alertText.textContent = 'Authentication error: ' + err.message;
+          alertText.textContent = err.message || 'Invalid administrator email or password.';
           alertBox.style.display = 'flex';
+          card?.classList.add('shake');
+          setTimeout(() => card?.classList.remove('shake'), 500);
         } finally {
           unlockBtn.disabled = false;
           if (btnSpan) btnSpan.textContent = 'Unlock Admin Panel';
         }
       });
 
-      // Initial session check
-      checkAdminSession();
+      await checkAdminSession();
     });
 
     document.getElementById('btnAdminLogout')?.addEventListener('click', async () => {

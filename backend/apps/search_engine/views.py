@@ -54,15 +54,24 @@ class HybridSearchView(APIView):
             books = books.filter(resource_type__icontains=resource_type)
 
         if query:
-            # Synonym expansion for common academic abbreviations
-            expanded_query = self.SYNONYMS.get(query.lower(), query)
-            books = books.filter(
-                Q(title__icontains=expanded_query) |
-                Q(author__icontains=expanded_query) |
+            # Synonym expansion for common academic abbreviations (match BOTH acronym and expanded term)
+            expanded_query = self.SYNONYMS.get(query.lower())
+            q_filter = (
+                Q(title__icontains=query) |
+                Q(author__icontains=query) |
+                Q(isbn__icontains=query) |
                 Q(gtu_code__icontains=query) |
-                Q(subject__icontains=expanded_query) |
-                Q(description__icontains=expanded_query)
+                Q(subject__icontains=query) |
+                Q(description__icontains=query)
             )
+            if expanded_query and expanded_query.lower() != query.lower():
+                q_filter |= (
+                    Q(title__icontains=expanded_query) |
+                    Q(author__icontains=expanded_query) |
+                    Q(subject__icontains=expanded_query) |
+                    Q(description__icontains=expanded_query)
+                )
+            books = books.filter(q_filter)
 
         books = books.order_by('-created_at')[:20]
         serializer = BookSerializer(books, many=True, context={'request': request})
@@ -97,7 +106,7 @@ class SearchAutoCompleteView(APIView):
             Book.objects.filter(
                 Q(title__icontains=query) | Q(author__icontains=query) | Q(gtu_code__icontains=query),
                 status='Available'
-            ).values_list('title', flat=True).distinct()[:8]
+            ).order_by('title').values_list('title', flat=True).distinct()[:8]
         )
 
         return Response({

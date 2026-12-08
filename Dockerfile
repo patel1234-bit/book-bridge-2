@@ -1,27 +1,28 @@
-# Multi-Stage Production Build Dockerfile
-FROM node:20-alpine AS builder
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    DEBIAN_FRONTEND=noninteractive
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install --legacy-peer-deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    default-libmysqlclient-dev \
+    pkg-config \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY . .
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r /app/backend/requirements.txt
 
-RUN npm run build --if-present
+COPY . /app/
 
-# Production Stage
-FROM node:20-alpine AS runner
+RUN python /app/backend/manage.py collectstatic --noinput --settings=config.settings.base || true
 
-WORKDIR /app
-
-ENV NODE_ENV=production
-
-COPY package*.json ./
-RUN npm install --omit=dev --legacy-peer-deps
-
-COPY --from=builder /app ./
+WORKDIR /app/backend
 
 EXPOSE 8000
 
-CMD ["npm", "start"]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]

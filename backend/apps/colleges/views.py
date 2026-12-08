@@ -5,11 +5,24 @@ from .permissions import IsAdminOrReadOnly
 
 
 class CollegeViewSet(viewsets.ModelViewSet):
-    queryset = College.objects.prefetch_related('domains', 'branding').filter(is_active=True)
+    queryset = College.objects.prefetch_related('domains', 'branding').all()
     serializer_class = CollegeSerializer
     permission_classes = [IsAdminOrReadOnly]
-    filterset_fields = ['city', 'state', 'code']
+    filterset_fields = ['city', 'state', 'code', 'is_active']
     search_fields = ['name', 'code', 'city']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = getattr(self.request, 'user', None)
+        is_admin = bool(
+            user and user.is_authenticated and (
+                user.is_staff or user.is_superuser or
+                getattr(user, 'role', '').upper() in ('SUPER_ADMIN', 'COLLEGE_ADMIN', 'DEPT_ADMIN', 'ADMIN')
+            )
+        )
+        if not is_admin:
+            qs = qs.filter(is_active=True)
+        return qs
 
 
 class DepartmentViewSet(viewsets.ModelViewSet):

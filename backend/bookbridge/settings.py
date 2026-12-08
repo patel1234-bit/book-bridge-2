@@ -146,7 +146,15 @@ USE_TZ = True
 # Static & Media Files
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_DIRS = [BASE_DIR.parent]
+STATICFILES_DIRS = [
+    d for d in (
+        BASE_DIR.parent / 'css',
+        BASE_DIR.parent / 'js',
+        BASE_DIR.parent / 'browse_css',
+        BASE_DIR.parent / 'browse_js',
+        BASE_DIR.parent / 'browse_images',
+    ) if d.exists()
+]
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 

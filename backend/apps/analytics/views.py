@@ -28,8 +28,16 @@ class StudentEngagementDashboardView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsBookBridgeeAdmin]
 
     def get(self, request):
+        from django.utils import timezone
+        today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        daily_active_students = ActivityLog.objects.filter(
+            action='LOGIN',
+            created_at__gte=today_start,
+            user__isnull=False
+        ).values('user_id').distinct().count()
+
         return Response({
             'total_activity_count': ActivityLog.objects.count(),
             'recent_logs': ActivityLogSerializer(ActivityLog.objects.all()[:10], many=True).data,
-            'daily_active_students': ActivityLog.objects.filter(action='LOGIN').count(),
+            'daily_active_students': daily_active_students,
         })

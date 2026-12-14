@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Admin Dashboard â€“ BookBridgee</title>
+  <title>Admin Dashboard Ã¢â‚¬â€œ BookBridgee</title>
   <link rel="icon" href="logo.png.jpeg" type="image/jpeg">
   <link rel="apple-touch-icon" href="logo.png.jpeg">
   <meta name="description" content="BookBridgee administration panel for managing books, users, and platform analytics.">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-  <link rel="stylesheet" href="style.css?v=2.3">
+  <link rel="stylesheet" href="style.css?v=2.5">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     /* Admin Auth Security Gate Overlay Styles */
@@ -423,8 +423,8 @@
       </div>
 
       <div class="footer-bottom">
-        <span>Â© 2026 BookBridgee â€” India's Student Book Sharing Platform. All rights reserved.</span>
-        <span>Built with â¤ï¸ by RCTI Students</span>
+        <span>Ã‚Â© 2026 BookBridgee Ã¢â‚¬â€ India's Student Book Sharing Platform. All rights reserved.</span>
+        <span>Built with Ã¢ÂÂ¤Ã¯Â¸Â by RCTI Students</span>
       </div>
     </div>
   </footer>
@@ -453,12 +453,12 @@
           <div class="form-group">
             <label class="form-label">Department</label>
             <select id="adminBookBranch" class="form-input">
-              <option value="CE">CE â€” Computer Engineering</option>
-              <option value="IT">IT â€” Information Technology</option>
-              <option value="EE">EE â€” Electrical Engineering</option>
-              <option value="ME">ME â€” Mechanical Engineering</option>
+              <option value="CE">CE Ã¢â‚¬â€ Computer Engineering</option>
+              <option value="IT">IT Ã¢â‚¬â€ Information Technology</option>
+              <option value="EE">EE Ã¢â‚¬â€ Electrical Engineering</option>
+              <option value="ME">ME Ã¢â‚¬â€ Mechanical Engineering</option>
               <option value="Civil">Civil Engineering</option>
-              <option value="IC">IC â€” Instrumentation</option>
+              <option value="IC">IC Ã¢â‚¬â€ Instrumentation</option>
               <option value="All">All Departments</option>
             </select>
           </div>
@@ -496,7 +496,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Price (â‚¹) â€” 0 for Free</label>
+            <label class="form-label">Price (Ã¢â€šÂ¹) Ã¢â‚¬â€ 0 for Free</label>
             <input type="number" id="adminBookPrice" class="form-input" placeholder="0" min="0" value="0">
           </div>
         </div>
@@ -538,10 +538,10 @@
   </div>
 
   <script src="js/database.js?v=2.4"></script>
-  <script src="js/api.js?v=2.4"></script>
+  <script src="js/api.js?v=2.5"></script>
   <script src="js/chat.js?v=2.4"></script>
   <script src="js/live-stats.js?v=2.4"></script>
-  <script src="js/app.js?v=2.4"></script>
+  <script src="js/app.js?v=2.5"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
       const overlay = document.getElementById('adminAuthOverlay');
@@ -602,7 +602,7 @@
         }
 
         if (isNewLogin && typeof showToast === 'function') {
-          showToast(`ðŸ”“ Welcome Admin (${userObj.name || userObj.email || 'Admin'})!`, 'success');
+          showToast(`Ã°Å¸â€â€œ Welcome Admin (${userObj.name || userObj.email || 'Admin'})!`, 'success');
         }
       }
 
@@ -620,7 +620,7 @@
       // Lock Button
       btnLock?.addEventListener('click', () => {
         lockDashboard();
-        if (typeof showToast === 'function') showToast('ðŸ”’ Admin Panel Locked', 'info');
+        if (typeof showToast === 'function') showToast('Ã°Å¸â€â€™ Admin Panel Locked', 'info');
       });
 
       // Login Form Submit (Strictly Backend Verified Admin Authentication)

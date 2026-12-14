@@ -740,3 +740,295 @@ window.BookAPI = {
     return window.BookDB ? window.BookDB.addReview(sellerEmail, rating, comment) : null;
   },
 };
+
+/* ==========================================================================
+   SHARED SESSION & ADMIN NAVBAR CONTROLLER
+   Avoids duplicating navigation markup across app.js and browse-books.js
+   while keeping guest and normal student navbars completely unchanged.
+   ========================================================================== */
+window.BookBridgeNavbar = (() => {
+  function _escapeNavHTML(str) {
+    if (typeof window.escapeHTML === 'function') return window.escapeHTML(str);
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function _getAdminRoleTitle(user) {
+    const role = String(user?.role || '').toUpperCase().trim();
+    if (role === 'COLLEGE_ADMIN') return 'College Administrator';
+    if (role === 'DEPT_ADMIN') return 'Department Administrator';
+    return 'System Administrator';
+  }
+
+  let _globalListenersBound = false;
+
+  function _closeAllMoreDropdowns(exceptDropdown = null) {
+    document.querySelectorAll('.nav-more-dropdown.open').forEach((dd) => {
+      if (dd === exceptDropdown) return;
+      dd.classList.remove('open');
+      const btn = dd.querySelector('.nav-more-toggle');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function _bindMoreDropdown(dropdown) {
+    if (!dropdown || dropdown.dataset.bound === 'true') return;
+    dropdown.dataset.bound = 'true';
+
+    const toggle = dropdown.querySelector('.nav-more-toggle');
+    const menu = dropdown.querySelector('.nav-more-menu');
+    if (!toggle || !menu) return;
+
+    const getVisibleItems = () =>
+      Array.from(menu.querySelectorAll('a.nav-more-item')).filter((el) => getComputedStyle(el).display !== 'none');
+
+    const closeDropdown = (restoreFocus = false) => {
+      dropdown.classList.remove('open');
+      toggle.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) toggle.focus();
+    };
+
+    toggle.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = !dropdown.classList.contains('open');
+      _closeAllMoreDropdowns(willOpen ? dropdown : null);
+      dropdown.classList.toggle('open', willOpen);
+      toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+
+    toggle.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+        if (!dropdown.classList.contains('open')) {
+          e.preventDefault();
+          _closeAllMoreDropdowns(dropdown);
+          dropdown.classList.add('open');
+          toggle.setAttribute('aria-expanded', 'true');
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          getVisibleItems()[0]?.focus();
+        }
+      } else if (e.key === 'Escape') {
+        closeDropdown(true);
+      }
+    });
+
+    menu.addEventListener('keydown', (e) => {
+      const items = getVisibleItems();
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDropdown(true);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[(idx + 1) % items.length]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus();
+      } else if (e.key === 'Tab') {
+        closeDropdown(false);
+      }
+    });
+
+    menu.addEventListener('click', (e) => {
+      if (e.target.closest('a.nav-more-item')) {
+        closeDropdown(false);
+      }
+    });
+
+    if (!_globalListenersBound) {
+      _globalListenersBound = true;
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.nav-more-dropdown')) {
+          _closeAllMoreDropdowns();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          _closeAllMoreDropdowns();
+        }
+      });
+    }
+  }
+
+  function _applyAdminCenterNav(header) {
+    const navLinks = header?.querySelector('.nav-links');
+    if (!navLinks || navLinks.dataset.adminEnhanced === 'true') return;
+    navLinks.dataset.adminEnhanced = 'true';
+
+    const findByHref = (href) => navLinks.querySelector(`a.nav-link[href="${href}"]`);
+    const sellLink = findByHref('sell.html');
+    const exchangeLink = findByHref('exchange.html');
+    const donateLink = findByHref('donate.html');
+    const aboutLink = findByHref('about.html');
+    const contactLink = findByHref('contact.html');
+
+    if (sellLink) sellLink.classList.add('nav-admin-collapse-sm');
+    if (exchangeLink) exchangeLink.classList.add('nav-admin-collapse-md');
+    if (donateLink) donateLink.classList.add('nav-admin-collapse-md');
+
+    const moreDropdown = document.createElement('div');
+    moreDropdown.className = 'nav-more-dropdown';
+
+    const anyMoreAlwaysActive = Boolean(aboutLink?.classList.contains('active') || contactLink?.classList.contains('active'));
+    const anyTabletActive = Boolean(exchangeLink?.classList.contains('active') || donateLink?.classList.contains('active'));
+    const anySmTabletActive = Boolean(sellLink?.classList.contains('active'));
+
+    const toggleClasses = ['nav-link', 'nav-more-toggle'];
+    if (anyMoreAlwaysActive) toggleClasses.push('active');
+    else if (anyTabletActive) toggleClasses.push('nav-more-active-tablet');
+    else if (anySmTabletActive) toggleClasses.push('nav-more-active-sm-tablet');
+
+    const makeItem = (href, iconClass, label, extraClass = '', isActive = false) => {
+      const a = document.createElement('a');
+      a.href = href;
+      a.className = ['nav-more-item', extraClass, isActive ? 'active' : ''].filter(Boolean).join(' ');
+      a.setAttribute('role', 'menuitem');
+      a.innerHTML = `<i class="${iconClass}" aria-hidden="true"></i><span>${_escapeNavHTML(label)}</span>`;
+      return a;
+    };
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = toggleClasses.join(' ');
+    toggleBtn.setAttribute('aria-haspopup', 'true');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.innerHTML = '<span>More</span> <i class="fa-solid fa-chevron-down nav-more-caret" aria-hidden="true"></i>';
+
+    const menu = document.createElement('div');
+    menu.className = 'nav-more-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'More Navigation Links');
+
+    if (sellLink) {
+      menu.appendChild(makeItem('sell.html', 'fa-solid fa-tag', sellLink.textContent.trim() || 'Sell Books', 'nav-more-responsive-sm', sellLink.classList.contains('active')));
+    }
+    if (exchangeLink) {
+      menu.appendChild(makeItem('exchange.html', 'fa-solid fa-arrows-rotate', exchangeLink.textContent.trim() || 'Exchange', 'nav-more-responsive-md', exchangeLink.classList.contains('active')));
+    }
+    if (donateLink) {
+      menu.appendChild(makeItem('donate.html', 'fa-solid fa-hand-holding-heart', donateLink.textContent.trim() || 'Donate', 'nav-more-responsive-md', donateLink.classList.contains('active')));
+    }
+    if (aboutLink) {
+      menu.appendChild(makeItem('about.html', 'fa-solid fa-circle-info', aboutLink.textContent.trim() || 'About', '', aboutLink.classList.contains('active')));
+      aboutLink.remove();
+    }
+    if (contactLink) {
+      menu.appendChild(makeItem('contact.html', 'fa-solid fa-envelope', contactLink.textContent.trim() || 'Contact', '', contactLink.classList.contains('active')));
+      contactLink.remove();
+    }
+
+    if (menu.children.length > 0) {
+      moreDropdown.appendChild(toggleBtn);
+      moreDropdown.appendChild(menu);
+      navLinks.appendChild(moreDropdown);
+      _bindMoreDropdown(moreDropdown);
+    }
+  }
+
+  function renderSessionNav(currentUser, options = {}) {
+    if (!currentUser) return;
+
+    const header = document.getElementById('navbar');
+    const drawer = document.getElementById('mobileNavDrawer');
+    const navActions = options.navActions || document.querySelector('.nav-actions');
+    const mobileActions = options.mobileActions || document.querySelector('.drawer-actions');
+    const adminNavActions = document.getElementById('adminNavActions');
+    const isAdminPage = Boolean(options.isAdminPage || adminNavActions);
+
+    const isAdmin = window.BookAPI && typeof window.BookAPI.isAdminRole === 'function'
+      ? window.BookAPI.isAdminRole(currentUser)
+      : (currentUser.role === 'admin' || currentUser.role === 'SUPER_ADMIN');
+
+    const rawName = currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'User');
+    const safeName = _escapeNavHTML(rawName);
+    const safeRoleTitle = _escapeNavHTML(_getAdminRoleTitle(currentUser));
+
+    let userHTML = '';
+    let mobileHTML = '';
+
+    if (isAdmin) {
+      if (header) header.classList.add('navbar--admin');
+      if (drawer) drawer.classList.add('drawer--admin');
+      if (header && !isAdminPage) {
+        _applyAdminCenterNav(header);
+      }
+
+      userHTML = `
+        <span class="nav-admin-badge" title="${safeRoleTitle} (${safeName})" aria-label="${safeRoleTitle}: ${safeName}">
+          <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+          <span class="nav-admin-badge-text">Admin</span>
+        </span>
+        <a href="admin.html" class="btn btn-primary btn-sm btn-admin-portal" title="Open Admin Portal">
+          <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+          <span>Admin Portal</span>
+        </a>
+        <a href="dashboard.html" class="btn btn-ghost btn-sm nav-admin-dashboard-btn" title="Open Dashboard">
+          <i class="fa-solid fa-gauge" aria-hidden="true"></i>
+          <span>Dashboard</span>
+        </a>
+        <button id="btnNavLogout" type="button" class="btn btn-ghost btn-sm nav-logout-btn" title="Log Out">Logout</button>
+      `;
+
+      mobileHTML = `
+        <div class="drawer-admin-header" title="${safeRoleTitle}: ${safeName}">
+          <span class="drawer-admin-identity">
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+            <span class="drawer-admin-name">${safeName}</span>
+          </span>
+          <span class="drawer-admin-pill" aria-label="${safeRoleTitle}">ADMIN</span>
+        </div>
+        <a href="admin.html" class="btn btn-primary btn-block btn-admin-portal">
+          <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+          <span>Admin Portal</span>
+        </a>
+        <a href="dashboard.html" class="btn btn-ghost btn-block drawer-dashboard-btn">
+          <i class="fa-solid fa-gauge" aria-hidden="true"></i>
+          <span>Dashboard</span>
+        </a>
+        <button id="btnMobileLogout" type="button" class="btn btn-secondary btn-block">Logout</button>
+      `;
+    } else {
+      userHTML = `
+        <span class="nav-user-badge" style="font-size: 13px; font-weight: 600; color: var(--color-primary); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; vertical-align: middle;">
+          <i class="fa-solid fa-user-circle"></i> ${safeName}
+        </span>
+        <a href="dashboard.html" class="btn btn-ghost btn-sm"><i class="fa-solid fa-gauge me-1"></i> Dashboard</a>
+        <button id="btnNavLogout" class="btn btn-ghost btn-sm" title="Log Out">Logout</button>
+      `;
+      mobileHTML = `
+        <div style="font-size: 14px; font-weight: 600; color: var(--color-primary); padding: 8px 0; display: flex; align-items: center; gap: 6px;">
+          <i class="fa-solid fa-user-circle"></i> ${safeName} <span style="font-size: 11px; background: rgba(62, 107, 58, 0.1); color: var(--color-primary); padding: 2px 8px; border-radius: 9999px; font-weight: 700;">STUDENT</span>
+        </div>
+        <a href="dashboard.html" class="btn btn-ghost btn-block" style="margin-bottom: 8px; text-decoration: none;"><i class="fa-solid fa-gauge me-1"></i> Dashboard</a>
+        <button id="btnMobileLogout" class="btn btn-secondary btn-block">Logout</button>
+      `;
+    }
+
+    if (navActions && !adminNavActions) navActions.innerHTML = userHTML;
+    if (mobileActions) mobileActions.innerHTML = mobileHTML;
+
+    const logoutHandler = options.logoutHandler || (async () => {
+      try {
+        if (window.BookAPI && typeof window.BookAPI.logout === 'function') {
+          await window.BookAPI.logout();
+        }
+      } catch (e) {}
+      localStorage.removeItem('rcti_gtu_current_user');
+      localStorage.removeItem('bb_access_token');
+      localStorage.removeItem('bb_refresh_token');
+      localStorage.removeItem('admin_mode');
+      window.location.reload();
+    });
+
+    document.getElementById('btnNavLogout')?.addEventListener('click', logoutHandler);
+    document.getElementById('btnMobileLogout')?.addEventListener('click', logoutHandler);
+  }
+
+  return { renderSessionNav };
+})();

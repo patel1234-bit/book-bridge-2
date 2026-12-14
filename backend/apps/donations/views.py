@@ -95,10 +95,14 @@ class DonationClaimDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         with transaction.atomic():
+            # Lock parent Book first (consistent lock order: Book -> DonationClaim) to prevent InnoDB deadlocks
+            book = Book.objects.select_for_update().get(pk=serializer.instance.book_id)
             locked_claim = DonationClaim.objects.select_for_update().get(pk=serializer.instance.pk)
             prev_status = locked_claim.status
-            book = Book.objects.select_for_update().get(pk=locked_claim.book_id)
             new_status = serializer.validated_data.get('status', prev_status)
+
+            if new_status != prev_status and prev_status in ('rejected', 'completed'):
+                raise ValidationError({'status': f"This donation claim has already been {prev_status}."})
 
             if new_status == 'approved' and prev_status != 'approved':
                 if book.status != 'Available':

@@ -103,10 +103,23 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _persist_chat_message(self, sender, text, receiver_email=None, book_title=None):
+        from django.core.cache import cache
+        from apps.users.models import User
+
+        clean_email = (receiver_email or '').strip().lower()
+        if not clean_email or clean_email == (sender.email or '').strip().lower():
+            return None
+        if clean_email != 'support@bookbridge.local':
+            target = User.objects.filter(email__iexact=clean_email, is_active=True).only('id', 'email').first()
+            if not target:
+                return None
+            if cache.get(f"chat_block_{target.id}_{sender.id}") or cache.get(f"chat_block_{sender.id}_{target.id}"):
+                return None
+            clean_email = target.email.strip().lower()
         return ChatMessage.objects.create(
             sender=sender,
             text=text,
-            receiver_email=receiver_email,
+            receiver_email=clean_email,
             book_title=book_title
         )
 

@@ -352,4 +352,29 @@ class SecurityAuditComprehensiveTests(TestCase):
         self.assertEqual(captured_scopes[0]['user'].id, self.user_a.id)
         self.assertEqual(select_ws_subprotocol(scope), f'token.{token}')
 
+    async def test_14_websocket_chat_persist_rejects_self_unknown_and_blocked(self):
+        from django.core.cache import cache
+        from apps.chat.consumers import ChatConsumer
+
+        consumer = ChatConsumer()
+        # Self message must not persist
+        res_self = await consumer._persist_chat_message(self.user_a, "self msg", self.user_a.email)
+        self.assertIsNone(res_self)
+
+        # Unknown recipient must not persist
+        res_unknown = await consumer._persist_chat_message(self.user_a, "ghost", "nobody@invalid.edu")
+        self.assertIsNone(res_unknown)
+
+        # Blocked recipient must not persist
+        cache.set(f"chat_block_{self.user_b.id}_{self.user_a.id}", True, timeout=60)
+        res_blocked = await consumer._persist_chat_message(self.user_a, "blocked", self.user_b.email)
+        self.assertIsNone(res_blocked)
+        cache.delete(f"chat_block_{self.user_b.id}_{self.user_a.id}")
+
+        # Legitimate recipient persists cleanly
+        res_ok = await consumer._persist_chat_message(self.user_a, "hello peer", self.user_b.email, "DBMS")
+        self.assertIsNotNone(res_ok)
+        self.assertEqual(res_ok.receiver_email, self.user_b.email)
+
+
 

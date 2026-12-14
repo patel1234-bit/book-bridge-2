@@ -99,12 +99,24 @@ class ExchangeProposalDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         with transaction.atomic():
+            # Lock parent Book(s) in deterministic PK order BEFORE locking ExchangeProposal to avoid InnoDB deadlocks
+            book_ids = [serializer.instance.target_book_id]
+            if serializer.instance.offered_book_id:
+                book_ids.append(serializer.instance.offered_book_id)
+            locked_books = {
+                b.id: b
+                for b in Book.objects.select_for_update().filter(pk__in=sorted(set(book_ids))).order_by('pk')
+            }
+            target_book = locked_books[serializer.instance.target_book_id]
+            offered_book = locked_books.get(serializer.instance.offered_book_id)
+
             locked_proposal = ExchangeProposal.objects.select_for_update().get(pk=serializer.instance.pk)
             prev_status = locked_proposal.status
-            target_book = Book.objects.select_for_update().get(pk=locked_proposal.target_book_id)
-            offered_book = Book.objects.select_for_update().get(pk=locked_proposal.offered_book_id) if locked_proposal.offered_book_id else None
 
             new_status = serializer.validated_data.get('status', prev_status)
+            if new_status != prev_status and prev_status in ('rejected', 'completed'):
+                raise ValidationError({'status': f"This exchange proposal has already been {prev_status}."})
+
             if new_status == 'accepted' and prev_status != 'accepted':
                 if target_book.status != 'Available':
                     raise ValidationError({'status': 'This book has already been reserved or exchanged.'})

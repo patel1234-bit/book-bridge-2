@@ -2,6 +2,7 @@ import json
 import logging
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
+from apps.core.channels_middleware import select_ws_subprotocol
 from .models import ChatMessage
 
 logger = logging.getLogger('apps.chat.consumers')
@@ -41,7 +42,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     self.room_group_name,
                     self.channel_name
                 )
-            await self.accept()
+            await self.accept(subprotocol=select_ws_subprotocol(self.scope))
         except Exception as e:
             logger.error(f"WebSocket connection error in ChatConsumer: {e}", exc_info=True)
             await self.close(code=4000)

@@ -3,7 +3,7 @@
  * Network-first for HTML/JS/CSS to avoid stale code; bypasses API, WS, and Media routes
  */
 
-const CACHE_NAME = 'bookbridge-v2.4';
+const CACHE_NAME = 'bookbridge-v2.5';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -18,10 +18,13 @@ const ASSETS_TO_CACHE = [
   '/register.html',
   '/forgot-password.html',
   '/style.css',
+  '/browse_css/browse-books.css',
   '/js/database.js',
   '/js/api.js',
   '/js/live-stats.js',
-  '/js/app.js'
+  '/js/chat.js',
+  '/js/app.js',
+  '/browse_js/browse-books.js'
 ];
 
 self.addEventListener('install', (e) => {

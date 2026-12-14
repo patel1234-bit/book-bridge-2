@@ -386,7 +386,7 @@
         try { window.__bbRoomWs.close(); } catch (e) {}
       }
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/chat/${encodeURIComponent(roomName)}/?token=${encodeURIComponent(token)}`);
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/chat/${encodeURIComponent(roomName)}/`, [`token.${token}`]);
       ws.__roomName = roomName;
       window.__bbRoomWs = ws;
       ws.onmessage = (evt) => {
@@ -1202,8 +1202,8 @@
       if (window.__bbNotifWs && window.__bbNotifWs.readyState === WebSocket.OPEN) return;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws/notifications/?token=${encodeURIComponent(token)}`;
-      const ws = new WebSocket(wsUrl);
+      const wsUrl = `${proto}//${window.location.host}/ws/notifications/`;
+      const ws = new WebSocket(wsUrl, [`token.${token}`]);
       window.__bbNotifWs = ws;
 
       ws.onmessage = (evt) => {

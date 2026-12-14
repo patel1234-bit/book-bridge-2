@@ -62,5 +62,13 @@ class JWTAuthMiddleware(BaseMiddleware):
         return await super().__call__(scope, receive, send)
 
 
+def select_ws_subprotocol(scope):
+    """Return an accepted Sec-WebSocket-Protocol token/app subprotocol if offered."""
+    for proto in (scope.get('subprotocols') or []):
+        if isinstance(proto, str) and (proto.startswith('token.') or proto == 'bookbridge'):
+            return proto
+    return None
+
+
 def JWTAuthMiddlewareStack(inner):
     return JWTAuthMiddleware(inner)

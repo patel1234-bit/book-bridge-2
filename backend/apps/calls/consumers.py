@@ -1,6 +1,7 @@
 import json
 import logging
 from channels.generic.websocket import AsyncWebsocketConsumer
+from apps.core.channels_middleware import select_ws_subprotocol
 
 logger = logging.getLogger('apps.calls.consumers')
 
@@ -38,7 +39,7 @@ class WebRTCSignalingConsumer(AsyncWebsocketConsumer):
                     self.call_group_name,
                     self.channel_name
                 )
-            await self.accept()
+            await self.accept(subprotocol=select_ws_subprotocol(self.scope))
         except Exception as e:
             logger.error(f"WebSocket connect error in WebRTCSignalingConsumer: {e}", exc_info=True)
             await self.close(code=4000)

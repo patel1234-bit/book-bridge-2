@@ -323,3 +323,33 @@ class SecurityAuditComprehensiveTests(TestCase):
         allowed_call = await call_consumer._is_user_authorized_for_call(self.user_b, "nonexistent-call-id")
         self.assertFalse(allowed_call)
 
+    async def test_13_websocket_subprotocol_jwt_auth(self):
+        from apps.core.channels_middleware import JWTAuthMiddleware, select_ws_subprotocol
+
+        token = str(AccessToken.for_user(self.user_a))
+        captured_scopes = []
+
+        async def dummy_app(scope, receive, send):
+            captured_scopes.append(scope)
+
+        middleware = JWTAuthMiddleware(dummy_app)
+        scope = {
+            'type': 'websocket',
+            'query_string': b'',
+            'headers': [],
+            'subprotocols': [f'token.{token}'],
+        }
+
+        async def _recv():
+            return {}
+
+        async def _send(_msg):
+            return None
+
+        await middleware(scope, _recv, _send)
+        self.assertEqual(len(captured_scopes), 1)
+        self.assertTrue(captured_scopes[0]['user'].is_authenticated)
+        self.assertEqual(captured_scopes[0]['user'].id, self.user_a.id)
+        self.assertEqual(select_ws_subprotocol(scope), f'token.{token}')
+
+
